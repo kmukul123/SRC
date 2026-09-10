@@ -2,7 +2,7 @@ const DEFAULT_GLOBAL = {
   sentencePauseMs: 400,
   commaPauseMs: 150,
   otherPauseMs: 250,
-  rate: 1,
+  rate: 1.5,
   pitch: 1,
   voiceAURI: '',
   voiceBURI: '',

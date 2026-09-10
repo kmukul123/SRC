@@ -192,7 +192,7 @@ function speakTest(text) {
   if (!text.trim()) return;
   speechSynthesis.cancel();
   const utterance = new SpeechSynthesisUtterance(text);
-  utterance.rate = Number(els.rate.value) || 1;
+  utterance.rate = Number(els.rate.value) || 1.5;
   utterance.pitch = Number(els.pitch.value) || 1;
   const voice = speechSynthesis.getVoices().find((v) => v.voiceURI === els.voiceA.value);
   if (voice) {

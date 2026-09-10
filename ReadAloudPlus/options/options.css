@@ -36,6 +36,17 @@ label.inline {
   gap: 8px;
 }
 
+.voice-filters-row {
+  display: flex;
+  gap: 12px;
+  margin: 10px 0;
+}
+
+.voice-filters-row label {
+  flex: 1;
+  margin: 0;
+}
+
 select,
 input[type='range'] {
   width: 100%;

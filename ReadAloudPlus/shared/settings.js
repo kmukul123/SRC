@@ -6,6 +6,8 @@ const DEFAULT_GLOBAL = {
   pitch: 1,
   voiceAURI: '',
   voiceBURI: '',
+  voiceFilter: 'all',
+  voiceLangFilter: 'auto',
   highlight: true,
   jumpOnSelect: true,
   debugLogging: false,

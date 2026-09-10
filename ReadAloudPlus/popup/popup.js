@@ -29,27 +29,44 @@ async function currentHostname() {
   }
 }
 
-function fillVoiceSelect(select, selectedURI, voices) {
-  select.innerHTML = '';
-  select.add(new Option('Browser default', ''));
-  for (const voice of voices) {
-    const label = `${voice.name} (${voice.lang})${voice.localService ? '' : ' — online'}`;
-    select.add(new Option(label, voice.voiceURI));
+let currentAURI = '';
+let currentBURI = '';
+
+function getVoiceDisplayName(uri, voices) {
+  if (!uri) return 'Browser default';
+  const voice = voices.find((v) => v.voiceURI === uri);
+  if (voice) {
+    return `${voice.name} (${voice.lang})${voice.localService ? '' : ' — online'}`;
   }
-  select.value = voices.some((v) => v.voiceURI === selectedURI) ? selectedURI : '';
+  return uri;
 }
 
-function populateVoices(selectedAURI, selectedBURI) {
+function updateVoiceDisplay(selectedAURI, selectedBURI) {
   const voices = speechSynthesis.getVoices();
-  fillVoiceSelect(els.voiceA, selectedAURI, voices);
-  fillVoiceSelect(els.voiceB, selectedBURI, voices);
+  const nameA = getVoiceDisplayName(selectedAURI, voices);
+  const nameB = getVoiceDisplayName(selectedBURI, voices);
 
-  const hasNatural = voices.some((v) => /natural|neural|premium|enhanced|online/i.test(v.name));
+  if (els.voiceA) {
+    els.voiceA.textContent = nameA;
+    els.voiceA.title = `${nameA} (Click to change in Settings)`;
+  }
+  if (els.voiceB) {
+    els.voiceB.textContent = nameB;
+    els.voiceB.title = `${nameB} (Click to change in Settings)`;
+  }
+
+  const hasNatural = voices.some((v) =>
+    /\b(natural|neural|hd|premium|enhanced|high[- ]quality|studio|online)\b|\((natural|neural|hd|premium|enhanced)\)/i.test(
+      v.name
+    )
+  );
   if (voices.length && !hasNatural) {
     els.voiceHint.hidden = false;
     els.voiceHint.textContent = navigator.userAgent.includes('Mac')
       ? 'Only basic voices found. Add better ones in System Settings → Accessibility → Spoken Content → Manage Voices.'
       : 'Only basic voices found. Add natural voices in Windows Settings → Time & Language → Speech → Add voices.';
+  } else {
+    els.voiceHint.hidden = true;
   }
 }
 
@@ -64,15 +81,15 @@ async function refreshFromSettings() {
   els.rateOut.value = `${Number(effective.rate).toFixed(2)}x`;
   els.pitch.value = effective.pitch;
   els.pitchOut.value = Number(effective.pitch).toFixed(2);
-  populateVoices(effective.voiceAURI, effective.voiceBURI);
+  currentAURI = effective.voiceAURI;
+  currentBURI = effective.voiceBURI;
+  updateVoiceDisplay(currentAURI, currentBURI);
 }
 
 async function persist() {
   const patch = {
     rate: Number(els.rate.value),
     pitch: Number(els.pitch.value),
-    voiceAURI: els.voiceA.value,
-    voiceBURI: els.voiceB.value,
   };
 
   // If this site already has its own overrides (set via the options page), keep
@@ -86,7 +103,7 @@ async function persist() {
   els.rateOut.value = `${patch.rate.toFixed(2)}x`;
   els.pitchOut.value = patch.pitch.toFixed(2);
 
-  // Apply voice/speed/pitch to what's currently playing, instead of only on the next Play.
+  // Apply speed/pitch to what's currently playing, instead of only on the next Play.
   const result = await send({ type: 'refreshSettings' });
   if (result?.ok && result.response) {
     const { playing, paused, index, total } = result.response;
@@ -150,12 +167,16 @@ send({ type: 'status' }).then((result) => {
   if (result?.ok && result.response) updatePlayPauseButton(result.response.playing, result.response.paused);
 });
 
-document.getElementById('openOptions').addEventListener('click', (event) => {
-  event.preventDefault();
+function openOptions(event) {
+  if (event) event.preventDefault();
   chrome.runtime.openOptionsPage();
-});
+}
 
-for (const el of [els.rate, els.pitch, els.voiceA, els.voiceB]) {
+document.getElementById('openOptions').addEventListener('click', openOptions);
+if (els.voiceA) els.voiceA.addEventListener('click', openOptions);
+if (els.voiceB) els.voiceB.addEventListener('click', openOptions);
+
+for (const el of [els.rate, els.pitch]) {
   el.addEventListener('change', persist);
 }
 els.rate.addEventListener('input', () => {
@@ -165,5 +186,5 @@ els.pitch.addEventListener('input', () => {
   els.pitchOut.value = Number(els.pitch.value).toFixed(2);
 });
 
-speechSynthesis.addEventListener('voiceschanged', () => populateVoices(els.voiceA.value, els.voiceB.value));
+speechSynthesis.addEventListener('voiceschanged', () => updateVoiceDisplay(currentAURI, currentBURI));
 refreshFromSettings();

@@ -16,15 +16,15 @@
     <p id="status" class="status">Ready</p>
     <p id="shortcutHint" class="muted shortcut-hint">Shortcut: <kbd id="shortcutKey">Alt+R</kbd> play/pause</p>
 
-    <label>
-      Voice A <span class="muted">(odd sentences)</span>
-      <select id="voiceA"></select>
-    </label>
+    <div class="voice-field">
+      <span class="field-label">Voice A <span class="muted">(odd sentences)</span></span>
+      <div id="voiceA" class="readonly-voice" title="Click to change in Settings">Browser default</div>
+    </div>
 
-    <label>
-      Voice B <span class="muted">(even sentences)</span>
-      <select id="voiceB"></select>
-    </label>
+    <div class="voice-field">
+      <span class="field-label">Voice B <span class="muted">(even sentences)</span></span>
+      <div id="voiceB" class="readonly-voice" title="Click to change in Settings">Browser default</div>
+    </div>
 
     <label>
       Speed <output id="rateOut"></output>

@@ -10,6 +10,24 @@
 
     <section>
       <h2>Global defaults</h2>
+      <div class="voice-filters-row">
+        <label>
+          Voice filter
+          <select id="voiceFilter">
+            <option value="all">All voices</option>
+            <option value="local-hd">Local HD / Natural (Offline)</option>
+            <option value="hd">Natural / HD / Neural (All)</option>
+            <option value="local">Local only (Offline)</option>
+            <option value="online">Online only</option>
+          </select>
+        </label>
+        <label>
+          Language
+          <select id="voiceLangFilter">
+            <option value="all">All languages</option>
+          </select>
+        </label>
+      </div>
       <label>Voice A (odd sentences) <select id="voiceA"></select></label>
       <label>Voice B (even sentences) <select id="voiceB"></select></label>
       <p class="muted">Reading alternates between these by sentence. Pick the same voice for both to read with just one voice.</p>

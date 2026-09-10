@@ -1,5 +1,7 @@
 const FIELDS = ['sentencePauseMs', 'commaPauseMs', 'otherPauseMs'];
 const els = {
+  voiceFilter: document.getElementById('voiceFilter'),
+  voiceLangFilter: document.getElementById('voiceLangFilter'),
   voiceA: document.getElementById('voiceA'),
   voiceB: document.getElementById('voiceB'),
   rate: document.getElementById('rate'),
@@ -24,32 +26,157 @@ const els = {
 };
 const pauseEls = Object.fromEntries(FIELDS.map((id) => [id, document.getElementById(id)]));
 
-function fillVoiceSelect(select, selectedURI, voices) {
+function isHdVoice(voice) {
+  if (!voice || !voice.name) return false;
+  return /\b(natural|neural|hd|premium|enhanced|high[- ]quality|studio)\b|\((natural|neural|hd|premium|enhanced)\)/i.test(
+    voice.name
+  );
+}
+
+function isLocalVoice(voice) {
+  if (!voice) return false;
+  if (typeof voice.localService === 'boolean') {
+    return voice.localService;
+  }
+  return !/\b(online|network)\b/i.test(voice.name);
+}
+
+function matchesVoiceFilter(voice, filterType) {
+  switch (filterType) {
+    case 'local-hd':
+      return isLocalVoice(voice) && isHdVoice(voice);
+    case 'hd':
+      return isHdVoice(voice);
+    case 'local':
+      return isLocalVoice(voice);
+    case 'online':
+      return !isLocalVoice(voice) || /\bonline\b/i.test(voice.name);
+    case 'all':
+    default:
+      return true;
+  }
+}
+
+function matchesLangFilter(voice, langCode) {
+  if (!langCode || langCode === 'all') return true;
+  if (!voice.lang) return false;
+  const vLang = voice.lang.toLowerCase();
+  const filter = langCode.toLowerCase();
+  return vLang === filter || vLang.startsWith(filter + '-') || vLang.startsWith(filter + '_');
+}
+
+function getFilteredVoices(voices, filterType, langCode) {
+  return voices.filter((v) => matchesVoiceFilter(v, filterType) && matchesLangFilter(v, langCode));
+}
+
+function detectUserLanguage() {
+  const primary = (navigator.languages && navigator.languages[0]) || navigator.language || 'en';
+  return primary.split(/[-_]/)[0].toLowerCase();
+}
+
+function populateLanguages(voices, selectedLang) {
+  const detectedLang = detectUserLanguage();
+  let currentLang = selectedLang || els.voiceLangFilter.value || 'auto';
+  const langMap = new Map();
+
+  for (const voice of voices) {
+    if (!voice.lang) continue;
+    const baseTag = voice.lang.split(/[-_]/)[0].toLowerCase();
+    if (!langMap.has(baseTag)) {
+      let displayName = baseTag;
+      try {
+        const dn = new Intl.DisplayNames(['en'], { type: 'language' });
+        displayName = dn.of(baseTag) || baseTag;
+      } catch {
+        // fallback
+      }
+      displayName = displayName.charAt(0).toUpperCase() + displayName.slice(1);
+      langMap.set(baseTag, { baseTag, displayName });
+    }
+  }
+
+  const sortedLangs = Array.from(langMap.values()).sort((a, b) => a.displayName.localeCompare(b.displayName));
+
+  els.voiceLangFilter.innerHTML = '';
+  els.voiceLangFilter.add(new Option('All languages', 'all'));
+  for (const item of sortedLangs) {
+    const isDetected = item.baseTag === detectedLang;
+    const label = isDetected ? `${item.displayName} (Detected)` : item.displayName;
+    els.voiceLangFilter.add(new Option(label, item.baseTag));
+  }
+
+  if (currentLang === 'auto') {
+    currentLang = sortedLangs.some((l) => l.baseTag === detectedLang) ? detectedLang : 'all';
+  }
+
+  els.voiceLangFilter.value = sortedLangs.some((l) => l.baseTag === currentLang)
+    ? currentLang
+    : currentLang === 'all'
+      ? 'all'
+      : sortedLangs.some((l) => l.baseTag === detectedLang)
+        ? detectedLang
+        : 'all';
+}
+
+function fillVoiceSelect(select, selectedURI, voices, allVoices = voices) {
   select.innerHTML = '';
   select.add(new Option('Browser default', ''));
-  for (const voice of voices) {
-    select.add(new Option(`${voice.name} (${voice.lang})${voice.localService ? '' : ' — online'}`, voice.voiceURI));
+
+  const isSelectedInFiltered = voices.some((v) => v.voiceURI === selectedURI);
+  const selectedVoice = allVoices.find((v) => v.voiceURI === selectedURI);
+
+  if (selectedURI && !isSelectedInFiltered && selectedVoice) {
+    const label = `[Selected] ${selectedVoice.name} (${selectedVoice.lang})${selectedVoice.localService ? '' : ' — online'}`;
+    select.add(new Option(label, selectedVoice.voiceURI));
   }
-  select.value = voices.some((v) => v.voiceURI === selectedURI) ? selectedURI : '';
+
+  if (voices.length === 0) {
+    const noMatchOpt = new Option('(No voices matching filter)', '');
+    noMatchOpt.disabled = true;
+    select.add(noMatchOpt);
+  } else {
+    for (const voice of voices) {
+      select.add(new Option(`${voice.name} (${voice.lang})${voice.localService ? '' : ' — online'}`, voice.voiceURI));
+    }
+  }
+
+  select.value = selectedURI && (isSelectedInFiltered || selectedVoice) ? selectedURI : '';
 }
 
 function populateVoices(selectedAURI, selectedBURI) {
-  const voices = speechSynthesis.getVoices();
-  fillVoiceSelect(els.voiceA, selectedAURI, voices);
-  fillVoiceSelect(els.voiceB, selectedBURI, voices);
+  const allVoices = speechSynthesis.getVoices();
+  populateLanguages(allVoices, els.voiceLangFilter.value);
 
-  const hasNatural = voices.some((v) => /natural|neural|premium|enhanced|online/i.test(v.name));
-  if (voices.length && !hasNatural) {
+  const filterType = els.voiceFilter.value || 'all';
+  const langCode = els.voiceLangFilter.value || 'all';
+  const filtered = getFilteredVoices(allVoices, filterType, langCode);
+
+  fillVoiceSelect(els.voiceA, selectedAURI, filtered, allVoices);
+  fillVoiceSelect(els.voiceB, selectedBURI, filtered, allVoices);
+
+  const hasNatural = allVoices.some((v) => isHdVoice(v));
+  if (allVoices.length && !hasNatural) {
     els.voiceHint.hidden = false;
     els.voiceHint.textContent = navigator.userAgent.includes('Mac')
       ? 'Only basic voices are installed. Add higher-quality voices in System Settings → Accessibility → Spoken Content → System Voice → Manage Voices, then restart the browser.'
       : 'Only basic voices are installed. Add natural voices in Windows Settings → Time & Language → Speech → Add voices, then restart the browser.';
+  } else if (filterType === 'local-hd' && filtered.length === 0 && allVoices.length > 0) {
+    els.voiceHint.hidden = false;
+    els.voiceHint.textContent = navigator.userAgent.includes('Mac')
+      ? 'No local HD voices found. Download Enhanced or Premium voices in System Settings → Accessibility → Spoken Content, or switch the voice filter.'
+      : 'No local HD voices found. Add natural offline voices in Windows Settings → Time & Language → Speech → Add voices, or switch the voice filter to include online voices.';
+  } else {
+    els.voiceHint.hidden = true;
   }
 }
 
 function makeVoiceSelect(selectedURI) {
   const select = document.createElement('select');
-  fillVoiceSelect(select, selectedURI, speechSynthesis.getVoices());
+  const allVoices = speechSynthesis.getVoices();
+  const filterType = els.voiceFilter.value || 'all';
+  const langCode = els.voiceLangFilter.value || 'all';
+  const filtered = getFilteredVoices(allVoices, filterType, langCode);
+  fillVoiceSelect(select, selectedURI, filtered, allVoices);
   return select;
 }
 
@@ -211,6 +338,7 @@ els.addSite.addEventListener('click', async () => {
 
 async function load() {
   const { global } = await ReadAloudSettings.loadSettings();
+  els.voiceFilter.value = global.voiceFilter || 'all';
   els.rate.value = global.rate;
   els.rateOut.value = `${Number(global.rate).toFixed(2)}x`;
   els.pitch.value = global.pitch;
@@ -219,6 +347,8 @@ async function load() {
   els.jumpOnSelect.checked = global.jumpOnSelect;
   els.debugLogging.checked = global.debugLogging;
   for (const field of FIELDS) pauseEls[field].value = global[field];
+
+  populateLanguages(speechSynthesis.getVoices(), global.voiceLangFilter || 'auto');
   populateVoices(global.voiceAURI, global.voiceBURI);
   renderSites();
   renderDictionary();
@@ -228,6 +358,8 @@ async function persist() {
   const patch = {
     rate: Number(els.rate.value),
     pitch: Number(els.pitch.value),
+    voiceFilter: els.voiceFilter.value,
+    voiceLangFilter: els.voiceLangFilter.value,
     voiceAURI: els.voiceA.value,
     voiceBURI: els.voiceB.value,
     highlight: els.highlight.checked,
@@ -243,6 +375,15 @@ async function persist() {
     els.saved.hidden = true;
   }, 1500);
 }
+
+function onFilterChange() {
+  populateVoices(els.voiceA.value, els.voiceB.value);
+  renderSites();
+  persist();
+}
+
+els.voiceFilter.addEventListener('change', onFilterChange);
+els.voiceLangFilter.addEventListener('change', onFilterChange);
 
 for (const el of [
   els.rate,
@@ -264,6 +405,7 @@ els.pitch.addEventListener('input', () => {
 });
 
 speechSynthesis.addEventListener('voiceschanged', () => {
+  populateLanguages(speechSynthesis.getVoices(), els.voiceLangFilter.value);
   populateVoices(els.voiceA.value, els.voiceB.value);
   renderSites();
 });

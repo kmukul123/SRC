@@ -185,13 +185,15 @@
   // The punctuation that ends a segment decides how long we pause after speaking it.
   // Closing quotes/brackets are stripped first so `He said "Stop."` still counts as a
   // sentence ending rather than falling through to the default.
+  // If text does not end with terminal punctuation (e.g. at a <p> or <div> boundary
+  // without a period), it uses commaPauseMs rather than a full sentence pause.
   function pauseAfter(text, settings) {
     const trimmed = text.trimEnd().replace(/["'”’)\]}»]+$/u, '');
     const last = trimmed.slice(-1);
     if (/[.!?…。！？]/u.test(last)) return settings.sentencePauseMs;
     if (/[,、，]/u.test(last)) return settings.commaPauseMs;
     if (/[;:；：—–-]/u.test(last)) return settings.otherPauseMs;
-    return settings.otherPauseMs;
+    return settings.commaPauseMs;
   }
 
   function endsSentence(text) {

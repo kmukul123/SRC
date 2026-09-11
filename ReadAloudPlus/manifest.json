@@ -31,6 +31,7 @@
   },
   "options_page": "options/options.html",
   "background": {
+    "scripts": ["background/service-worker.js"],
     "service_worker": "background/service-worker.js"
   },
   "commands": {

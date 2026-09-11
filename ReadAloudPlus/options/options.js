@@ -1,3 +1,4 @@
+const FIELDS = ['sentencePauseMs', 'commaPauseMs', 'otherPauseMs'];
 const els = {
   voiceFilter: document.getElementById('voiceFilter'),
   voiceSearchFilter: document.getElementById('voiceSearchFilter'),
@@ -87,7 +88,11 @@ function normalizeLocaleTag(tag) {
 
 function matchesSearchFilter(voice, query) {
   if (!query || !query.trim()) return true;
-  const terms = query.trim().toLowerCase().split(/\s+/);
+  const terms = query
+    .toLowerCase()
+    .replace(/[()[\]{},;]/g, ' ')
+    .split(/\s+/)
+    .filter(Boolean);
 
   const normLang = normalizeLocaleTag(voice.lang || '');
   const localeDisplayName = formatLocaleDisplayName(normLang).toLowerCase();
@@ -403,14 +408,10 @@ async function load() {
 
   populateLanguageSuggestions(speechSynthesis.getVoices());
   const savedFilter = global.voiceLangFilter;
-  if (savedFilter === 'auto' || !savedFilter) {
-    const detected = detectUserLocale();
-    const detectedName = formatLocaleDisplayName(detected);
-    els.voiceSearchFilter.value = detectedName || 'English';
-  } else if (savedFilter === 'all') {
-    els.voiceSearchFilter.value = '';
-  } else {
+  if (savedFilter && savedFilter !== 'auto' && savedFilter !== 'all') {
     els.voiceSearchFilter.value = savedFilter;
+  } else {
+    els.voiceSearchFilter.value = '';
   }
 
   populateVoices(global.voiceAURI, global.voiceBURI);

@@ -57,65 +57,107 @@ function matchesVoiceFilter(voice, filterType) {
   }
 }
 
-function matchesLangFilter(voice, langCode) {
-  if (!langCode || langCode === 'all') return true;
+function formatLocaleDisplayName(rawTag) {
+  const normTag = rawTag.replace(/_/g, '-');
+  const parts = normTag.split('-');
+  const langPart = parts[0].toLowerCase();
+  const regionPart = parts[1] ? parts[1].toUpperCase() : '';
+
+  try {
+    const languageNames = new Intl.DisplayNames(['en'], { type: 'language' });
+    const regionNames = new Intl.DisplayNames(['en'], { type: 'region' });
+
+    let langName = languageNames.of(langPart) || langPart;
+    langName = langName.charAt(0).toUpperCase() + langName.slice(1);
+
+    if (regionPart) {
+      const regionName = regionNames.of(regionPart) || regionPart;
+      return `${langName} (${regionName})`;
+    }
+    return langName;
+  } catch {
+    return normTag;
+  }
+}
+
+function normalizeLocaleTag(tag) {
+  if (!tag) return '';
+  return tag.replace(/_/g, '-');
+}
+
+function matchesLangFilter(voice, selectedLocale) {
+  if (!selectedLocale || selectedLocale === 'all') return true;
   if (!voice.lang) return false;
-  const vLang = voice.lang.toLowerCase();
-  const filter = langCode.toLowerCase();
-  return vLang === filter || vLang.startsWith(filter + '-') || vLang.startsWith(filter + '_');
+  const vTag = normalizeLocaleTag(voice.lang).toLowerCase();
+  const fTag = normalizeLocaleTag(selectedLocale).toLowerCase();
+
+  if (vTag === fTag) return true;
+  if (vTag.startsWith(fTag + '-')) return true;
+  return false;
 }
 
 function getFilteredVoices(voices, filterType, langCode) {
   return voices.filter((v) => matchesVoiceFilter(v, filterType) && matchesLangFilter(v, langCode));
 }
 
-function detectUserLanguage() {
-  const primary = (navigator.languages && navigator.languages[0]) || navigator.language || 'en';
-  return primary.split(/[-_]/)[0].toLowerCase();
+function detectUserLocale() {
+  const primary = (navigator.languages && navigator.languages[0]) || navigator.language || 'en-US';
+  return normalizeLocaleTag(primary);
 }
 
 function populateLanguages(voices, selectedLang) {
-  const detectedLang = detectUserLanguage();
+  const detectedUserLocale = detectUserLocale();
+  const detectedUserBase = detectedUserLocale.split('-')[0].toLowerCase();
   let currentLang = selectedLang || els.voiceLangFilter.value || 'auto';
-  const langMap = new Map();
+  const localeMap = new Map();
 
   for (const voice of voices) {
     if (!voice.lang) continue;
-    const baseTag = voice.lang.split(/[-_]/)[0].toLowerCase();
-    if (!langMap.has(baseTag)) {
-      let displayName = baseTag;
-      try {
-        const dn = new Intl.DisplayNames(['en'], { type: 'language' });
-        displayName = dn.of(baseTag) || baseTag;
-      } catch {
-        // fallback
-      }
-      displayName = displayName.charAt(0).toUpperCase() + displayName.slice(1);
-      langMap.set(baseTag, { baseTag, displayName });
+    const tag = normalizeLocaleTag(voice.lang);
+    const parts = tag.split('-');
+    const normKey =
+      parts.length > 1 ? `${parts[0].toLowerCase()}-${parts[1].toUpperCase()}` : parts[0].toLowerCase();
+
+    if (!localeMap.has(normKey)) {
+      const displayName = formatLocaleDisplayName(normKey);
+      localeMap.set(normKey, { tag: normKey, displayName, base: parts[0].toLowerCase() });
     }
   }
 
-  const sortedLangs = Array.from(langMap.values()).sort((a, b) => a.displayName.localeCompare(b.displayName));
+  const sortedLocales = Array.from(localeMap.values()).sort((a, b) =>
+    a.displayName.localeCompare(b.displayName)
+  );
+
+  const exactDetectedMatch = sortedLocales.find(
+    (l) => l.tag.toLowerCase() === detectedUserLocale.toLowerCase()
+  );
+  const baseDetectedMatch = sortedLocales.find((l) => l.base === detectedUserBase);
+  const bestDetected = exactDetectedMatch || baseDetectedMatch;
 
   els.voiceLangFilter.innerHTML = '';
-  els.voiceLangFilter.add(new Option('All languages', 'all'));
-  for (const item of sortedLangs) {
-    const isDetected = item.baseTag === detectedLang;
+  els.voiceLangFilter.add(new Option('All languages / locales', 'all'));
+  for (const item of sortedLocales) {
+    const isDetected = bestDetected && item.tag === bestDetected.tag;
     const label = isDetected ? `${item.displayName} (Detected)` : item.displayName;
-    els.voiceLangFilter.add(new Option(label, item.baseTag));
+    els.voiceLangFilter.add(new Option(label, item.tag));
   }
 
   if (currentLang === 'auto') {
-    currentLang = sortedLangs.some((l) => l.baseTag === detectedLang) ? detectedLang : 'all';
+    currentLang = bestDetected ? bestDetected.tag : 'all';
   }
 
-  els.voiceLangFilter.value = sortedLangs.some((l) => l.baseTag === currentLang)
-    ? currentLang
-    : currentLang === 'all'
-      ? 'all'
-      : sortedLangs.some((l) => l.baseTag === detectedLang)
-        ? detectedLang
-        : 'all';
+  const hasCurrent = sortedLocales.some((l) => l.tag.toLowerCase() === currentLang.toLowerCase());
+  if (hasCurrent) {
+    els.voiceLangFilter.value = sortedLocales.find(
+      (l) => l.tag.toLowerCase() === currentLang.toLowerCase()
+    ).tag;
+  } else if (currentLang === 'all') {
+    els.voiceLangFilter.value = 'all';
+  } else if (bestDetected) {
+    els.voiceLangFilter.value = bestDetected.tag;
+  } else {
+    els.voiceLangFilter.value = 'all';
+  }
 }
 
 function fillVoiceSelect(select, selectedURI, voices, allVoices = voices) {

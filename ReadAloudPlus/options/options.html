@@ -12,7 +12,7 @@
       <h2>Global defaults</h2>
       <div class="voice-filters-row">
         <label>
-          Voice filter
+          Voice type
           <select id="voiceFilter">
             <option value="all">All voices</option>
             <option value="local-hd">Local HD / Natural (Offline)</option>
@@ -22,10 +22,15 @@
           </select>
         </label>
         <label>
-          Language / Locale
-          <select id="voiceLangFilter">
-            <option value="all">All languages / locales</option>
-          </select>
+          Search / Language filter
+          <input
+            id="voiceSearchFilter"
+            type="text"
+            list="languageSuggestions"
+            placeholder="e.g. English, US, UK, Jenny..."
+            autocomplete="off"
+          />
+          <datalist id="languageSuggestions"></datalist>
         </label>
       </div>
       <label>Voice A (odd sentences) <select id="voiceA"></select></label>

@@ -48,9 +48,22 @@ label.inline {
 }
 
 select,
+input[type='text'],
+input[type='search'],
 input[type='range'] {
   width: 100%;
   margin-top: 4px;
+  box-sizing: border-box;
+}
+
+input[type='text'],
+input[type='search'] {
+  padding: 5px 8px;
+  border: 1px solid rgba(128, 128, 128, 0.4);
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
 }
 
 input[type='number'] {

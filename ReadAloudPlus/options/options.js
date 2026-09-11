@@ -163,25 +163,18 @@ function populateVoices(selectedAURI, selectedBURI) {
     if (isMac) {
       els.voiceHint.innerHTML = `
         <strong>No HD / Natural local voices found:</strong>
-        <span>To download high-quality voices:</span>
+        <span>To download high-quality voices on macOS:</span>
         <ol>
           <li>Open <strong>System Settings → Accessibility → Spoken Content</strong>.</li>
           <li>Under <strong>System Voice</strong>, select <strong>Manage Voices...</strong></li>
-          <li>Download an <strong>Enhanced</strong> or <strong>Premium</strong> voice.</li>
-          <li><strong>Restart your browser</strong> after downloading.</li>
+          <li>Download an <strong>Enhanced</strong> or <strong>Premium</strong> voice, then restart your browser.</li>
         </ol>
       `;
     } else {
       els.voiceHint.innerHTML = `
-        <strong>No HD / Natural local voices found:</strong>
-        <span>To install voices the browser can actually access:</span>
-        <ol>
-          <li>Open <strong>Windows Settings → Time & Language → Language & region</strong>.</li>
-          <li>Click <strong>Add a language</strong> (or <strong>... → Language options</strong> on your language) and ensure <strong>Speech</strong> is installed.</li>
-          <li><em>Important:</em> Voices added inside Windows Narrator are sandboxed for Narrator only and cannot be accessed by browsers.</li>
-          <li><strong>Fully restart your browser</strong> after installation.</li>
-        </ol>
-        <span class="muted"><em>Tip:</em> On Microsoft Edge, switch the filter to <strong>"Natural / HD / Neural (All)"</strong> or <strong>"Online only"</strong> to use built-in neural voices immediately.</span>
+        <strong>Note on Windows Natural Voices:</strong>
+        <span>Windows offline Natural voices are restricted to the Narrator app and cannot be accessed by web browsers.</span>
+        <p style="margin: 6px 0 0;">To use high-definition natural voices, switch the <strong>Voice filter</strong> above to <strong>"Natural / HD / Neural (All)"</strong> or <strong>"Online only"</strong> to access Microsoft's built-in neural voices (such as <em>Microsoft Jenny Online</em> or <em>Microsoft Aria Online</em>).</p>
       `;
     }
   } else {

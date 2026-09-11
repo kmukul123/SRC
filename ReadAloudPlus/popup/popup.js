@@ -64,7 +64,7 @@ function updateVoiceDisplay(selectedAURI, selectedBURI) {
     els.voiceHint.hidden = false;
     els.voiceHint.textContent = navigator.userAgent.includes('Mac')
       ? 'Only basic voices found. Add better ones in System Settings → Accessibility → Spoken Content → Manage Voices.'
-      : 'Only basic voices found. Add Speech packs in Windows Settings → Time & Language → Language & region (Narrator voices are not accessible to browsers).';
+      : 'Only basic voices found. In Settings, switch the Voice filter to "Online only" to use high-quality neural voices.';
   } else {
     els.voiceHint.hidden = true;
   }

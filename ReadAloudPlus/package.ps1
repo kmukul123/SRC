@@ -41,7 +41,16 @@ foreach ($item in $includePaths) {
     }
 }
 
-Compress-Archive -Path "$tempStaging\*" -DestinationPath $zipPath -Force
+Add-Type -AssemblyName System.IO.Compression
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+
+$zip = [System.IO.Compression.ZipFile]::Open($zipPath, [System.IO.Compression.ZipArchiveMode]::Create)
+$stagingDir = (Get-Item $tempStaging).FullName
+Get-ChildItem -Path $tempStaging -Recurse -File | ForEach-Object {
+    $relativePath = $_.FullName.Substring($stagingDir.Length + 1).Replace('\', '/')
+    [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $_.FullName, $relativePath, [System.IO.Compression.CompressionLevel]::Optimal) | Out-Null
+}
+$zip.Dispose()
 Remove-Item -Recurse -Force $tempStaging
 
 Write-Output "Successfully packaged extension to: $zipPath"

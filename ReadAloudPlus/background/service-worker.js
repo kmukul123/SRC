@@ -1,4 +1,10 @@
-importScripts('/shared/settings.js');
+if (typeof importScripts === 'function') {
+  try {
+    importScripts('/shared/settings.js');
+  } catch {
+    // Ignore if already loaded via background.scripts
+  }
+}
 
 const INJECTABLE = /^https?:|^file:/;
 

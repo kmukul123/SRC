@@ -29,9 +29,12 @@
       "128": "icons/icon-128.png"
     }
   },
-  "options_page": "options/options.html",
+  "options_ui": {
+    "page": "options/options.html",
+    "open_in_tab": true
+  },
   "background": {
-    "scripts": ["background/service-worker.js"],
+    "scripts": ["shared/settings.js", "background/service-worker.js"],
     "service_worker": "background/service-worker.js"
   },
   "commands": {

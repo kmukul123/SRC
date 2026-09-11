@@ -154,17 +154,36 @@ function populateVoices(selectedAURI, selectedBURI) {
   fillVoiceSelect(els.voiceA, selectedAURI, filtered, allVoices);
   fillVoiceSelect(els.voiceB, selectedBURI, filtered, allVoices);
 
+  const isMac = navigator.userAgent.includes('Mac');
   const hasNatural = allVoices.some((v) => isHdVoice(v));
-  if (allVoices.length && !hasNatural) {
+  const noLocalHdMatch = filterType === 'local-hd' && filtered.length === 0 && allVoices.length > 0;
+
+  if ((allVoices.length && !hasNatural) || noLocalHdMatch) {
     els.voiceHint.hidden = false;
-    els.voiceHint.textContent = navigator.userAgent.includes('Mac')
-      ? 'Only basic voices are installed. Add higher-quality voices in System Settings → Accessibility → Spoken Content → System Voice → Manage Voices, then restart the browser.'
-      : 'Only basic voices are installed. Add natural voices in Windows Settings → Time & Language → Speech → Add voices, then restart the browser.';
-  } else if (filterType === 'local-hd' && filtered.length === 0 && allVoices.length > 0) {
-    els.voiceHint.hidden = false;
-    els.voiceHint.textContent = navigator.userAgent.includes('Mac')
-      ? 'No local HD voices found. Download Enhanced or Premium voices in System Settings → Accessibility → Spoken Content, or switch the voice filter.'
-      : 'No local HD voices found. Add natural offline voices in Windows Settings → Time & Language → Speech → Add voices, or switch the voice filter to include online voices.';
+    if (isMac) {
+      els.voiceHint.innerHTML = `
+        <strong>No HD / Natural local voices found:</strong>
+        <span>To download high-quality voices:</span>
+        <ol>
+          <li>Open <strong>System Settings → Accessibility → Spoken Content</strong>.</li>
+          <li>Under <strong>System Voice</strong>, select <strong>Manage Voices...</strong></li>
+          <li>Download an <strong>Enhanced</strong> or <strong>Premium</strong> voice.</li>
+          <li><strong>Restart your browser</strong> after downloading.</li>
+        </ol>
+      `;
+    } else {
+      els.voiceHint.innerHTML = `
+        <strong>No HD / Natural local voices found:</strong>
+        <span>To install voices the browser can actually access:</span>
+        <ol>
+          <li>Open <strong>Windows Settings → Time & Language → Language & region</strong>.</li>
+          <li>Click <strong>Add a language</strong> (or <strong>... → Language options</strong> on your language) and ensure <strong>Speech</strong> is installed.</li>
+          <li><em>Important:</em> Voices added inside Windows Narrator are sandboxed for Narrator only and cannot be accessed by browsers.</li>
+          <li><strong>Fully restart your browser</strong> after installation.</li>
+        </ol>
+        <span class="muted"><em>Tip:</em> On Microsoft Edge, switch the filter to <strong>"Natural / HD / Neural (All)"</strong> or <strong>"Online only"</strong> to use built-in neural voices immediately.</span>
+      `;
+    }
   } else {
     els.voiceHint.hidden = true;
   }

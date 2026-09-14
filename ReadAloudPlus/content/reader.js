@@ -699,12 +699,19 @@
     const entries = Object.entries(pronunciations || {}).filter(([key]) => key.trim());
     if (!entries.length) return text;
     let result = text;
+    let hasSkipped = false;
     for (const [key, value] of entries) {
       const trimmed = key.trim();
       const escaped = trimmed.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       const leading = /^\w/.test(trimmed) ? '\\b' : '(?<=[\\s(\\[{\"\']|^)';
       const trailing = /\w$/.test(trimmed) ? '\\b' : '(?=[\\s)\\]}\"\'.,!?:;]|$|\\b)';
-      result = result.replace(new RegExp(leading + escaped + trailing, 'gi'), value);
+      const replacement = value ?? '';
+      if (!replacement) hasSkipped = true;
+      result = result.replace(new RegExp(leading + escaped + trailing, 'gi'), replacement);
+    }
+    if (hasSkipped) {
+      // Clean up multiple spaces left behind by deleted/skipped words (e.g. "foo  bar" -> "foo bar")
+      result = result.replace(/[ \t]{2,}/g, ' ');
     }
     return result;
   }
@@ -718,11 +725,19 @@
     }
 
     const segment = state.segments[state.index];
-    highlightSegment(segment);
-    log(`speak ${state.index}/${state.segments.length} (pause ${segment.pauseMs}ms after) →`, preview(segment.text));
-
     const spokenText = applyPronunciations(segment.text, state.settings?.pronunciations);
     if (spokenText !== segment.text) log('pronunciation substitution', preview(segment.text), '→', preview(spokenText));
+
+    if (!spokenText.trim()) {
+      // Segment was completely silenced/skipped by dictionary — advance directly
+      clearHighlight();
+      state.index++;
+      speakCurrent();
+      return;
+    }
+
+    highlightSegment(segment);
+    log(`speak ${state.index}/${state.segments.length} (pause ${segment.pauseMs}ms after) →`, preview(segment.text));
 
     const utterance = new SpeechSynthesisUtterance(spokenText);
     state.currentUtterance = utterance;

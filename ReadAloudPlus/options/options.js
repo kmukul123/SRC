@@ -273,12 +273,24 @@ async function renderDictionary() {
     const wordEl = document.createElement('span');
     wordEl.className = 'dict-word';
     wordEl.textContent = word;
-    text.append(wordEl, ' → ', pronunciation);
+    if (pronunciation) {
+      text.append(wordEl, ' → ', pronunciation);
+    } else {
+      const skipped = document.createElement('span');
+      skipped.className = 'dict-skipped';
+      skipped.textContent = '(skipped / silent)';
+      text.append(wordEl, ' → ', skipped);
+    }
 
     const buttons = document.createElement('div');
     const test = document.createElement('button');
     test.textContent = '▶ Test';
-    test.addEventListener('click', () => speakTest(pronunciation));
+    if (!pronunciation) {
+      test.disabled = true;
+      test.title = 'No audio (skipped)';
+    } else {
+      test.addEventListener('click', () => speakTest(pronunciation));
+    }
 
     const remove = document.createElement('button');
     remove.textContent = 'Remove';
@@ -296,12 +308,15 @@ async function renderDictionary() {
   }
 }
 
-els.testDictEntry.addEventListener('click', () => speakTest(els.newDictPronunciation.value));
+els.testDictEntry.addEventListener('click', () => {
+  const val = els.newDictPronunciation.value.trim();
+  if (val) speakTest(val);
+});
 
 els.addDictEntry.addEventListener('click', async () => {
   const word = els.newDictWord.value.trim();
   const pronunciation = els.newDictPronunciation.value.trim();
-  if (!word || !pronunciation) return;
+  if (!word) return;
   const { global } = await ReadAloudSettings.loadSettings();
   const pronunciations = { ...global.pronunciations, [word]: pronunciation };
   await ReadAloudSettings.saveGlobal({ pronunciations });

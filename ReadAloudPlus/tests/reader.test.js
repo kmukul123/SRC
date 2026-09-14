@@ -659,6 +659,23 @@ test('Suite 2: Strict sentence/comma pauses and voice alternation parity', async
     // "eg" has no terminal punctuation, so pauseAfter returns 0ms (fluent, no stop)
     assert.equal(pauseAfter('eg', { sentencePauseMs: 400, commaPauseMs: 150 }), 0);
   });
+
+  await t.test('applyPronunciations skips words and collapses double spaces when replacement is empty', () => {
+    const pronunciations = {
+      'citation needed': '',
+      'um': '',
+      'e.g.': '',
+    };
+
+    const s1 = applyPronunciations('This is a statement [citation needed] in an article.', pronunciations);
+    assert.equal(s1, 'This is a statement [] in an article.');
+
+    const s2 = applyPronunciations('The speaker said, um, hello world.', pronunciations);
+    assert.equal(s2, 'The speaker said, , hello world.');
+
+    const s3 = applyPronunciations('We use e.g. Docker here.', pronunciations);
+    assert.equal(s3, 'We use Docker here.');
+  });
 });
 
 test('Suite 3: Keyboard shortcut toggle command state machine', async (t) => {

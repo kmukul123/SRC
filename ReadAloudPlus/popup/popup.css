@@ -44,10 +44,45 @@ label {
   margin: 8px 0;
 }
 
+[hidden] {
+  display: none !important;
+}
+
 .field-label {
-  display: block;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   margin-bottom: 3px;
   font-size: 13px;
+}
+
+.speaking-badge {
+  font-size: 11px;
+  font-weight: 600;
+  color: #2563eb;
+  background: rgba(37, 99, 235, 0.12);
+  padding: 1px 6px;
+  border-radius: 4px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  animation: rap-pulse 2s infinite ease-in-out;
+}
+
+.speaking-badge[hidden] {
+  display: none !important;
+}
+
+@keyframes rap-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.6; }
+}
+
+@media (prefers-color-scheme: dark) {
+  .speaking-badge {
+    color: #60a5fa;
+    background: rgba(96, 165, 250, 0.2);
+  }
 }
 
 .readonly-voice {
@@ -64,6 +99,27 @@ label {
   text-overflow: ellipsis;
   user-select: none;
   box-sizing: border-box;
+  transition: border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.readonly-voice.is-speaking {
+  border-color: #2563eb;
+  background: rgba(37, 99, 235, 0.08);
+  box-shadow: 0 0 0 1.5px rgba(37, 99, 235, 0.4);
+  font-weight: 500;
+}
+
+@media (prefers-color-scheme: dark) {
+  .readonly-voice.is-speaking {
+    border-color: #60a5fa;
+    background: rgba(96, 165, 250, 0.15);
+    box-shadow: 0 0 0 1.5px rgba(96, 165, 250, 0.4);
+  }
+}
+
+.readonly-voice.is-paused {
+  border-color: rgba(128, 128, 128, 0.6);
+  background: rgba(128, 128, 128, 0.15);
 }
 
 .readonly-voice:hover {

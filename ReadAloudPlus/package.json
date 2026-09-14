@@ -1,0 +1,8 @@
+{
+  "name": "read-aloud-plus",
+  "version": "1.2.0",
+  "description": "Chrome extension for reading text aloud with dual-voice alternating speech",
+  "scripts": {
+    "test": "node --test tests/reader.test.js"
+  }
+}

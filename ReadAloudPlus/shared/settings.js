@@ -1,8 +1,10 @@
-const DEFAULT_GLOBAL = {
+(() => {
+  if (globalThis.ReadAloudSettings && typeof module === 'undefined') return;
+
+  const DEFAULT_GLOBAL = {
   sentencePauseMs: 400,
   commaPauseMs: 150,
-  otherPauseMs: 250,
-  rate: 1.5,
+  rate: 1.4,
   pitch: 1,
   voiceAURI: '',
   voiceBURI: '',
@@ -87,3 +89,8 @@ globalThis.ReadAloudSettings = {
   clearSite,
   resolveForSite,
 };
+
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = globalThis.ReadAloudSettings;
+  }
+})();

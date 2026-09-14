@@ -2,6 +2,8 @@ const els = {
   status: document.getElementById('status'),
   voiceA: document.getElementById('voiceA'),
   voiceB: document.getElementById('voiceB'),
+  voiceABadge: document.getElementById('voiceABadge'),
+  voiceBBadge: document.getElementById('voiceBBadge'),
   rate: document.getElementById('rate'),
   rateOut: document.getElementById('rateOut'),
   pitch: document.getElementById('pitch'),
@@ -106,8 +108,7 @@ async function persist() {
   // Apply speed/pitch to what's currently playing, instead of only on the next Play.
   const result = await send({ type: 'refreshSettings' });
   if (result?.ok && result.response) {
-    const { playing, paused, index, total } = result.response;
-    if (playing && !paused) setStatus(`Reading — segment ${index + 1} of ${total}`);
+    handleStatus(result.response);
   }
 }
 
@@ -126,6 +127,47 @@ function updatePlayPauseButton(playing, paused) {
   playPauseEl.textContent = showPause ? '⏸ Pause' : '▶ Play';
   const keyPart = shortcutLabel ? ` (${shortcutLabel})` : '';
   playPauseEl.title = `${showPause ? 'Pause' : 'Play'}${keyPart}`;
+}
+
+function updateActiveVoiceHighlight(playing, paused, activeVoice) {
+  const isA = (playing || paused) && activeVoice === 'A';
+  const isB = (playing || paused) && activeVoice === 'B';
+
+  if (els.voiceA) {
+    els.voiceA.classList.toggle('is-speaking', isA && !paused);
+    els.voiceA.classList.toggle('is-paused', isA && paused);
+  }
+  if (els.voiceB) {
+    els.voiceB.classList.toggle('is-speaking', isB && !paused);
+    els.voiceB.classList.toggle('is-paused', isB && paused);
+  }
+
+  if (els.voiceABadge) {
+    els.voiceABadge.hidden = !isA;
+    els.voiceABadge.textContent = paused ? '⏸ Paused' : '🔊 Speaking';
+  }
+  if (els.voiceBBadge) {
+    els.voiceBBadge.hidden = !isB;
+    els.voiceBBadge.textContent = paused ? '⏸ Paused' : '🔊 Speaking';
+  }
+}
+
+function handleStatus(res, label = 'Reading') {
+  if (!res) return;
+  const { playing, paused, index, total, activeVoice } = res;
+  updatePlayPauseButton(playing, paused);
+
+  if (total === 0) {
+    setStatus('No readable text found on this page.');
+  } else if (playing && !paused) {
+    setStatus(`${label} — segment ${index + 1} of ${total}`);
+  } else if (paused) {
+    setStatus(`Paused — segment ${index + 1} of ${total}`);
+  } else {
+    setStatus('Stopped');
+  }
+
+  updateActiveVoiceHighlight(playing, paused, activeVoice);
 }
 
 // Reflects whatever the user actually has bound at chrome://extensions/shortcuts, since the
@@ -148,12 +190,7 @@ async function command(type, label) {
     setStatus(result?.error || 'Failed');
     return;
   }
-  const { playing, paused, index, total } = result.response || {};
-  updatePlayPauseButton(playing, paused);
-  if (total === 0) setStatus('No readable text found on this page.');
-  else if (playing && !paused) setStatus(`${label} — segment ${index + 1} of ${total}`);
-  else if (paused) setStatus(`Paused — segment ${index + 1} of ${total}`);
-  else setStatus('Stopped');
+  handleStatus(result.response, label);
 }
 
 playPauseEl.addEventListener('click', () => command('toggle', 'Reading'));
@@ -161,10 +198,16 @@ document.getElementById('stop').addEventListener('click', () => command('stop', 
 document.getElementById('next').addEventListener('click', () => command('skipNext', 'Reading'));
 document.getElementById('prev').addEventListener('click', () => command('skipPrev', 'Reading'));
 
-// Sync the button label with playback that may already be in progress from a
-// previous popup session or the keyboard shortcut.
+// Sync with playback in progress from background or other triggers
 send({ type: 'status' }).then((result) => {
-  if (result?.ok && result.response) updatePlayPauseButton(result.response.playing, result.response.paused);
+  if (result?.ok && result.response) handleStatus(result.response);
+});
+
+// Receive real-time playback updates as sentences/voices alternate
+chrome.runtime.onMessage.addListener((message) => {
+  if (message?.type === 'statusUpdate' && message.status) {
+    handleStatus(message.status);
+  }
 });
 
 function openOptions(event) {

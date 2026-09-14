@@ -1,5 +1,5 @@
 (() => {
-  if (globalThis.__readAloudPlusLoaded) return;
+  if (globalThis.__readAloudPlusLoaded && typeof module === 'undefined') return;
   globalThis.__readAloudPlusLoaded = true;
 
   const HIGHLIGHT_CLASS = 'rap-word-active';
@@ -11,12 +11,22 @@
     'NAV', 'ASIDE', 'FOOTER', 'HEADER', 'FORM', 'BUTTON', 'SELECT', 'TEXTAREA', 'INPUT',
   ]);
 
+  const BLOCK_TAGS = new Set([
+    'ADDRESS', 'ARTICLE', 'ASIDE', 'BLOCKQUOTE', 'CANVAS', 'DD', 'DIV', 'DL', 'DT',
+    'FIELDSET', 'FIGCAPTION', 'FIGURE', 'FOOTER', 'FORM', 'H1', 'H2', 'H3', 'H4',
+    'H5', 'H6', 'HEADER', 'HGROUP', 'HR', 'LI', 'MAIN', 'NAV', 'NOSCRIPT', 'OL', 'P',
+    'PRE', 'SECTION', 'TABLE', 'TBODY', 'TD', 'TFOOT', 'TH', 'THEAD', 'TR', 'UL',
+  ]);
+
+  const supportsCustomHighlight = typeof CSS !== 'undefined' && Boolean(CSS.highlights);
+
   const state = {
     settings: null,
     segments: [],
     index: 0,
     playing: false,
     paused: false,
+    currentUtterance: null,
     pauseTimer: null,
     fallbackTimer: null,
     boundaryWatchdog: null,
@@ -43,15 +53,19 @@
     return clean.length > max ? `${clean.slice(0, max)}…` : clean;
   }
 
-  ReadAloudSettings.loadSettings().then(({ global }) => {
-    debugLogging = Boolean(global.debugLogging);
-    log('content script ready on', location.href);
-  });
+  if (typeof ReadAloudSettings !== 'undefined') {
+    ReadAloudSettings.loadSettings().then(({ global }) => {
+      debugLogging = Boolean(global.debugLogging);
+      log('content script ready on', typeof location !== 'undefined' ? location.href : '');
+    });
+  }
 
-  chrome.storage.onChanged.addListener((changes) => {
-    const next = changes[ReadAloudSettings.STORAGE_KEY]?.newValue?.global?.debugLogging;
-    if (next !== undefined) debugLogging = Boolean(next);
-  });
+  if (typeof chrome !== 'undefined' && chrome.storage?.onChanged) {
+    chrome.storage.onChanged.addListener((changes) => {
+      const next = changes[ReadAloudSettings?.STORAGE_KEY]?.newValue?.global?.debugLogging;
+      if (next !== undefined) debugLogging = Boolean(next);
+    });
+  }
 
   // Resolve a viewport point to the exact text node + character offset under it.
   function caretPointFromPoint(x, y) {
@@ -104,36 +118,84 @@
     return null;
   }
 
+  // Resolves a DOM Range (e.g. from window.getSelection()) into a stable text anchor,
+  // handling cases where the range starts on an Element node rather than a Text node.
+  function anchorFromRange(range) {
+    if (!range) return null;
+    let node = range.startContainer;
+    let offset = range.startOffset;
+
+    if (node.nodeType === Node.ELEMENT_NODE) {
+      const child = node.childNodes[offset] || node.childNodes[0];
+      if (child) {
+        if (child.nodeType === Node.TEXT_NODE) {
+          node = child;
+          offset = 0;
+        } else {
+          const walker = document.createTreeWalker(child, NodeFilter.SHOW_TEXT);
+          const firstText = walker.nextNode();
+          if (firstText) {
+            node = firstText;
+            offset = 0;
+          } else {
+            return null;
+          }
+        }
+      } else {
+        return null;
+      }
+    }
+
+    return makeAnchor(node, offset);
+  }
+
+  // Clears the native browser blue selection box so it doesn't clash with reading highlights.
+  function clearBrowserSelection() {
+    try {
+      const sel = typeof window !== 'undefined' && window.getSelection ? window.getSelection() : null;
+      if (!sel) return;
+      if (typeof sel.removeAllRanges === 'function') {
+        sel.removeAllRanges();
+      } else if (typeof sel.empty === 'function') {
+        sel.empty();
+      }
+    } catch {
+      // Ignore
+    }
+  }
+
   // The contextMenus API reports neither click coordinates nor the target element, so
   // remember them here while the menu is still opening. The caret is resolved now rather
   // than on menu click, while the point is guaranteed to still match what the user saw.
-  document.addEventListener(
-    'contextmenu',
-    (event) => {
-      let target = event.target;
-      const wrapper = target?.closest?.(`[${WRAPPER_ATTR}]`);
-      if (wrapper?.parentElement) target = wrapper.parentElement;
-      state.lastContextTarget = target;
+  if (typeof document !== 'undefined') {
+    document.addEventListener(
+      'contextmenu',
+      (event) => {
+        let target = event.target;
+        const wrapper = target?.closest?.(`[${WRAPPER_ATTR}]`);
+        if (wrapper?.parentElement) target = wrapper.parentElement;
+        state.lastContextTarget = target;
 
-      const selection = window.getSelection();
-      state.lastContextRange =
-        selection && selection.rangeCount && !selection.isCollapsed ? selection.getRangeAt(0).cloneRange() : null;
+        const selection = window.getSelection();
+        state.lastContextRange =
+          selection && selection.rangeCount && !selection.isCollapsed ? selection.getRangeAt(0).cloneRange() : null;
 
-      // A selection means "start at the first selected word"; otherwise use the click point.
-      const point = state.lastContextRange
-        ? { node: state.lastContextRange.startContainer, offset: state.lastContextRange.startOffset }
-        : caretPointFromPoint(event.clientX, event.clientY);
-      state.lastContextAnchor = point ? makeAnchor(point.node, point.offset) : null;
-      log(
-        'right-click at',
-        `${event.clientX},${event.clientY}`,
-        state.lastContextRange ? '(using selection start)' : '(using click point)',
-        'target',
-        target,
-      );
-    },
-    true,
-  );
+        // A selection means "start at the first selected word"; otherwise use the click point.
+        const point = state.lastContextRange
+          ? { node: state.lastContextRange.startContainer, offset: state.lastContextRange.startOffset }
+          : caretPointFromPoint(event.clientX, event.clientY);
+        state.lastContextAnchor = point ? makeAnchor(point.node, point.offset) : null;
+        log(
+          'right-click at',
+          `${event.clientX},${event.clientY}`,
+          state.lastContextRange ? '(using selection start)' : '(using click point)',
+          'target',
+          target,
+        );
+      },
+      true,
+    );
+  }
 
   function isVisible(el) {
     if (!el) return false;
@@ -152,52 +214,169 @@
     return document.body;
   }
 
-  function collectTextNodes(root, range) {
-    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+  function getBlockContainer(node) {
+    let el = node.parentElement;
+    while (el && el !== document.body) {
+      if (BLOCK_TAGS.has(el.tagName)) return el;
+      el = el.parentElement;
+    }
+    return el || document.body;
+  }
+
+  function collectBlocks(root, range) {
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT, {
       acceptNode(node) {
-        if (!node.nodeValue || !node.nodeValue.trim()) return NodeFilter.FILTER_REJECT;
-        const parent = node.parentElement;
-        if (!parent || SKIP_TAGS.has(parent.tagName)) return NodeFilter.FILTER_REJECT;
-        if (parent.closest(`[${WRAPPER_ATTR}]`)) return NodeFilter.FILTER_REJECT;
-        if (!isVisible(parent)) return NodeFilter.FILTER_REJECT;
-        if (range && !range.intersectsNode(node)) return NodeFilter.FILTER_REJECT;
-        return NodeFilter.FILTER_ACCEPT;
+        if (node.nodeType === Node.ELEMENT_NODE) {
+          if (SKIP_TAGS.has(node.tagName)) return NodeFilter.FILTER_REJECT;
+          if (node.hasAttribute(WRAPPER_ATTR)) return NodeFilter.FILTER_REJECT;
+          if (!isVisible(node)) return NodeFilter.FILTER_REJECT;
+          if (node.tagName === 'BR' || node.tagName === 'HR') return NodeFilter.FILTER_ACCEPT;
+          return NodeFilter.FILTER_SKIP;
+        }
+        if (node.nodeType === Node.TEXT_NODE) {
+          if (!node.nodeValue) return NodeFilter.FILTER_REJECT;
+          const parent = node.parentElement;
+          if (!parent || SKIP_TAGS.has(parent.tagName)) return NodeFilter.FILTER_REJECT;
+          if (parent.closest(`[${WRAPPER_ATTR}]`)) return NodeFilter.FILTER_REJECT;
+          if (!isVisible(parent)) return NodeFilter.FILTER_REJECT;
+          if (range && !range.intersectsNode(node)) return NodeFilter.FILTER_REJECT;
+          return NodeFilter.FILTER_ACCEPT;
+        }
+        return NodeFilter.FILTER_REJECT;
       },
     });
-    const nodes = [];
+
+    const blocks = [];
+    let currentContainer = null;
+    let currentChunks = [];
+
+    const flushBlock = () => {
+      if (!currentChunks.length) return;
+      let blockText = '';
+      const mappedChunks = [];
+      for (const chunk of currentChunks) {
+        const startInBlock = blockText.length;
+        blockText += chunk.text;
+        const endInBlock = blockText.length;
+        mappedChunks.push({
+          node: chunk.node,
+          startInNode: chunk.startInNode,
+          endInNode: chunk.endInNode,
+          startInBlock,
+          endInBlock,
+        });
+      }
+      if (blockText.trim().length > 0) {
+        blocks.push({
+          container: currentContainer,
+          text: blockText,
+          chunks: mappedChunks,
+        });
+      }
+      currentChunks = [];
+    };
+
     let node;
-    while ((node = walker.nextNode())) nodes.push(node);
-    return nodes;
+    while ((node = walker.nextNode())) {
+      if (node.nodeType === Node.ELEMENT_NODE) {
+        if (currentChunks.length > 0) {
+          currentChunks.push({
+            node: null,
+            startInNode: 0,
+            endInNode: 1,
+            text: '\n',
+          });
+        }
+        continue;
+      }
+
+      const container = getBlockContainer(node);
+      if (container !== currentContainer) {
+        flushBlock();
+        currentContainer = container;
+      }
+
+      let startInNode = 0;
+      let endInNode = node.nodeValue.length;
+      if (range) {
+        if (node === range.startContainer) startInNode = Math.max(0, range.startOffset);
+        if (node === range.endContainer) endInNode = Math.min(node.nodeValue.length, range.endOffset);
+      }
+      if (endInNode > startInNode) {
+        currentChunks.push({
+          node,
+          startInNode,
+          endInNode,
+          text: node.nodeValue.slice(startInNode, endInNode),
+        });
+      }
+    }
+    flushBlock();
+    return blocks;
+  }
+
+  function getTargetsForSpan(chunks, spanStart, spanEnd) {
+    const targets = [];
+    for (const chunk of chunks) {
+      if (!chunk.node) continue;
+      const overlapStart = Math.max(chunk.startInBlock, spanStart);
+      const overlapEnd = Math.min(chunk.endInBlock, spanEnd);
+      if (overlapEnd > overlapStart) {
+        targets.push({
+          node: chunk.node,
+          startInNode: chunk.startInNode + (overlapStart - chunk.startInBlock),
+          endInNode: chunk.startInNode + (overlapEnd - chunk.startInBlock),
+          startInSegment: overlapStart - spanStart,
+          endInSegment: overlapEnd - spanStart,
+        });
+      }
+    }
+    return targets;
   }
 
   function splitSentences(text) {
+    let rawParts = [];
     if (typeof Intl !== 'undefined' && Intl.Segmenter) {
       const segmenter = new Intl.Segmenter(document.documentElement.lang || 'en', { granularity: 'sentence' });
-      return [...segmenter.segment(text)].map((s) => ({ text: s.segment, start: s.index }));
+      rawParts = [...segmenter.segment(text)].map((s) => ({ text: s.segment, start: s.index }));
+    } else {
+      const regex = /[^.!?]+[.!?]*\s*/g;
+      let match;
+      while ((match = regex.exec(text))) rawParts.push({ text: match[0], start: match.index });
     }
-    const parts = [];
-    const regex = /[^.!?]+[.!?]*\s*/g;
-    let match;
-    while ((match = regex.exec(text))) parts.push({ text: match[0], start: match.index });
-    return parts.length ? parts : [{ text, start: 0 }];
+    if (!rawParts.length) return [{ text, start: 0 }];
+
+    // Intl.Segmenter splits on raw line breaks (\n) even mid-sentence.
+    // Merge back chunks that were only split by line breaks without terminal punctuation (. ! ?).
+    const merged = [];
+    for (const part of rawParts) {
+      if (merged.length > 0 && !endsSentence(merged[merged.length - 1].text)) {
+        merged[merged.length - 1].text += part.text;
+      } else {
+        merged.push({ text: part.text, start: part.start });
+      }
+    }
+    return merged;
   }
+
+  const ABBR_REGEX = /(?:^|\s|\()(?:e\.g|i\.e|etc|vs|mr|mrs|ms|dr|prof|inc|ltd|jr|sr|co|corp|approx|dept|fig|est|no|vol)\.$/i;
 
   // The punctuation that ends a segment decides how long we pause after speaking it.
   // Closing quotes/brackets are stripped first so `He said "Stop."` still counts as a
   // sentence ending rather than falling through to the default.
-  // If text does not end with terminal punctuation (e.g. at a <p> or <div> boundary
-  // without a period), it uses commaPauseMs rather than a full sentence pause.
+  // Unpunctuated text boundaries (e.g. at a <p> or <div> without a period) have no extra pause (0ms).
   function pauseAfter(text, settings) {
     const trimmed = text.trimEnd().replace(/["'”’)\]}»]+$/u, '');
+    if (ABBR_REGEX.test(trimmed)) return 0;
     const last = trimmed.slice(-1);
-    if (/[.!?…。！？]/u.test(last)) return settings.sentencePauseMs;
-    if (/[,、，]/u.test(last)) return settings.commaPauseMs;
-    if (/[;:；：—–-]/u.test(last)) return settings.otherPauseMs;
-    return settings.commaPauseMs;
+    if (/[.!?…。！？]/u.test(last)) return settings.sentencePauseMs ?? 400;
+    if (/[,、，]/u.test(last)) return settings.commaPauseMs ?? 150;
+    return 0;
   }
 
   function endsSentence(text) {
     const trimmed = text.trimEnd().replace(/["'”’)\]}»]+$/u, '');
+    if (ABBR_REGEX.test(trimmed)) return false;
     return /[.!?…。！？]/u.test(trimmed.slice(-1));
   }
 
@@ -216,47 +395,72 @@
 
   function buildSegments(settings, range, focusEl) {
     const root = pickRoot(range, focusEl);
-    const textNodes = collectTextNodes(root, range);
+    const blocks = collectBlocks(root, range);
     const segments = [];
-    // Tracks which sentence each segment belongs to, counted across the whole reading
-    // session (not reset per text node), so alternating voices stays in a steady A/B/A/B
-    // pattern instead of resetting to voice A at the start of every element.
+    // Tracks which voice speaks each segment: alternates A/B strictly after terminal sentence punctuation (. ! ?)
     let sentenceIndex = 0;
-    // Intl.Segmenter only sees one text node's own string, so a sentence split across
-    // nodes by inline markup (a link, <b>, <em>, …) looks like several complete sentences
-    // to it. If the previous chunk didn't end in terminal punctuation, the next node's
-    // first chunk is really a continuation of the same sentence, not a new one.
-    let sentenceOpen = false;
+    let previousEndedSentence = false;
+    const shouldSplitCommas = Boolean(settings.commaPauseMs && settings.commaPauseMs > 0);
 
-    for (const node of textNodes) {
-      const raw = node.nodeValue;
-      const sentences = splitSentences(raw);
+    for (const block of blocks) {
+      const sentences = splitSentences(block.text);
       for (let i = 0; i < sentences.length; i++) {
         const sentence = sentences[i];
         if (!sentence.text.trim()) continue;
-        if (!(i === 0 && sentenceOpen)) sentenceIndex++;
-        // Sub-split on internal commas/semicolons/colons so each clause can carry its own pause.
-        const clauseRegex = /[^,;:]+[,;:]?/g;
-        let clause;
-        while ((clause = clauseRegex.exec(sentence.text))) {
-          const text = clause[0];
-          if (!text.trim()) continue;
-          segments.push({
-            node,
-            nodeStart: sentence.start + clause.index,
-            text,
-            pauseMs: pauseAfter(text, settings),
-            sentenceIndex: sentenceIndex - 1,
-          });
+
+        // Strict alternation: only switch voices if the previous segment ended with a terminal sentence mark (. ! ?)
+        if (segments.length > 0 && previousEndedSentence) {
+          sentenceIndex++;
         }
-        sentenceOpen = !endsSentence(sentence.text);
+
+        if (shouldSplitCommas && /[,、，]/.test(sentence.text)) {
+          // Split on commas so each comma gets the configured comma pause.
+          // Voice parity remains consistent across all clauses of the sentence.
+          const commaRegex = /[^,、，]+[,、，]?/g;
+          let match;
+          while ((match = commaRegex.exec(sentence.text))) {
+            const clauseText = match[0];
+            if (!clauseText.trim()) continue;
+            const clauseStartInBlock = sentence.start + match.index;
+            const clauseEndInBlock = clauseStartInBlock + clauseText.length;
+            const targets = getTargetsForSpan(block.chunks, clauseStartInBlock, clauseEndInBlock);
+            if (!targets.length) continue;
+
+            const pauseMs = pauseAfter(clauseText, settings);
+            segments.push({
+              targets,
+              text: clauseText,
+              pauseMs,
+              sentenceIndex,
+            });
+            previousEndedSentence = endsSentence(clauseText);
+          }
+        } else {
+          const sentStartInBlock = sentence.start;
+          const sentEndInBlock = sentStartInBlock + sentence.text.length;
+          const targets = getTargetsForSpan(block.chunks, sentStartInBlock, sentEndInBlock);
+          if (!targets.length) continue;
+
+          const pauseMs = pauseAfter(sentence.text, settings);
+          segments.push({
+            targets,
+            text: sentence.text,
+            pauseMs,
+            sentenceIndex,
+          });
+          previousEndedSentence = endsSentence(sentence.text);
+        }
       }
     }
-    log(`built ${segments.length} segments from`, root, `(${textNodes.length} text nodes)`);
+    log(`built ${segments.length} segments from`, root, `(${blocks.length} blocks)`);
     return segments;
   }
 
   function clearHighlight() {
+    if (supportsCustomHighlight) {
+      CSS.highlights.delete('rap-sentence-active');
+      CSS.highlights.delete('rap-word-active');
+    }
     if (state.activeWordEl) {
       state.activeWordEl.classList.remove(HIGHLIGHT_CLASS);
       state.activeWordEl = null;
@@ -278,16 +482,14 @@
     state.wrappers = [];
   }
 
-  // Replace the segment's slice of its text node with a wrapper of per-word spans,
-  // so highlighting can target individual words. Reverted by unwrapAll().
-  function wrapSegment(segment) {
-    const node = segment.node;
-    if (!node.parentNode) return null;
-
+  function wrapSegmentFallback(segment) {
+    const firstTarget = segment.targets[0];
+    if (!firstTarget || !firstTarget.node.parentNode) return null;
+    const node = firstTarget.node;
     const value = node.nodeValue;
-    const start = segment.nodeStart;
-    const end = start + segment.text.length;
-    if (start < 0 || end > value.length || value.slice(start, end) !== segment.text) return null;
+    const start = firstTarget.startInNode;
+    const end = firstTarget.endInNode;
+    if (start < 0 || end > value.length) return null;
 
     const before = value.slice(0, start);
     const after = value.slice(end);
@@ -318,18 +520,91 @@
     parent.insertBefore(afterNode, wrapper.nextSibling);
 
     state.wrappers.push(wrapper);
-    // Later segments in this same node now live in afterNode, shifted by `end`.
-    for (let i = state.index + 1; i < state.segments.length; i++) {
-      const later = state.segments[i];
-      if (later.node === node) {
-        later.node = afterNode;
-        later.nodeStart -= end;
-      }
-    }
     return wrapper;
   }
 
-  function highlightWordAt(wrapper, charIndex) {
+  function highlightSegment(segment) {
+    if (!state.settings?.highlight || !segment?.targets?.length) return;
+    if (supportsCustomHighlight) {
+      const sentenceRanges = [];
+      for (const target of segment.targets) {
+        try {
+          const range = document.createRange();
+          range.setStart(target.node, target.startInNode);
+          range.setEnd(target.node, target.endInNode);
+          sentenceRanges.push(range);
+        } catch (e) {
+          log('error creating sentence range', e);
+        }
+      }
+      if (sentenceRanges.length) {
+        CSS.highlights.set('rap-sentence-active', new Highlight(...sentenceRanges));
+      }
+    } else {
+      const wrapper = state.activeSegmentEl || wrapSegmentFallback(segment);
+      if (wrapper) state.activeSegmentEl = wrapper;
+    }
+  }
+
+  function findWordBounds(text, index) {
+    if (!text || index < 0 || index >= text.length) return null;
+    let start = index;
+    let end = index;
+    if (/\s/.test(text[start])) {
+      while (start < text.length && /\s/.test(text[start])) start++;
+      if (start >= text.length) return null;
+      end = start;
+    }
+    while (start > 0 && !/\s/.test(text[start - 1])) start--;
+    while (end < text.length && !/\s/.test(text[end])) end++;
+    return { start, end };
+  }
+
+  function domPositionFromSegmentOffset(segment, offset) {
+    for (const target of segment.targets) {
+      if (offset >= target.startInSegment && offset <= target.endInSegment) {
+        return {
+          node: target.node,
+          offset: target.startInNode + (offset - target.startInSegment),
+        };
+      }
+    }
+    const last = segment.targets[segment.targets.length - 1];
+    return last ? { node: last.node, offset: last.endInNode } : null;
+  }
+
+  function getWordRangeAt(segment, charIndex) {
+    const bounds = findWordBounds(segment.text, charIndex);
+    if (!bounds) return null;
+    const startPos = domPositionFromSegmentOffset(segment, bounds.start);
+    const endPos = domPositionFromSegmentOffset(segment, bounds.end);
+    if (!startPos || !endPos) return null;
+    try {
+      const range = document.createRange();
+      range.setStart(startPos.node, startPos.offset);
+      range.setEnd(endPos.node, endPos.offset);
+      return range;
+    } catch {
+      return null;
+    }
+  }
+
+  function scrollRangeIntoView(range) {
+    try {
+      const rect = range.getBoundingClientRect();
+      if (!rect || (rect.width === 0 && rect.height === 0)) return;
+      const vh = window.innerHeight || document.documentElement.clientHeight;
+      const inView = rect.top >= 50 && rect.bottom <= vh - 50;
+      if (!inView) {
+        const el = range.startContainer.parentElement;
+        el?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      }
+    } catch {
+      // Ignore scroll errors
+    }
+  }
+
+  function highlightWordAtFallback(wrapper, charIndex) {
     if (!wrapper) return;
     const spans = wrapper.querySelectorAll('.rap-word');
     for (const span of spans) {
@@ -346,23 +621,37 @@
     }
   }
 
-  // Some voices never fire granular `boundary` events; advance the highlight on an
-  // estimated per-word timer instead so it doesn't sit frozen on the first word.
-  function startFallbackHighlight(wrapper) {
-    const spans = [...wrapper.querySelectorAll('.rap-word')];
-    if (!spans.length) return;
+  function highlightWordAt(segment, charIndex) {
+    if (!state.settings?.highlight || !segment) return;
+    if (supportsCustomHighlight) {
+      const wordRange = getWordRangeAt(segment, charIndex);
+      if (wordRange) {
+        CSS.highlights.set('rap-word-active', new Highlight(wordRange));
+        scrollRangeIntoView(wordRange);
+      }
+    } else if (state.activeSegmentEl) {
+      highlightWordAtFallback(state.activeSegmentEl, charIndex);
+    }
+  }
+
+  function startFallbackHighlight(segment) {
+    const words = [];
+    const wordRegex = /\S+/g;
+    let match;
+    while ((match = wordRegex.exec(segment.text))) {
+      words.push(match.index);
+    }
+    if (!words.length) return;
     const wordsPerSecond = 2.7 * (state.settings.rate || 1);
     const intervalMs = Math.max(120, 1000 / wordsPerSecond);
     let i = 0;
     state.fallbackTimer = setInterval(() => {
-      if (i >= spans.length) {
+      if (i >= words.length || !state.playing || state.paused) {
         clearInterval(state.fallbackTimer);
         state.fallbackTimer = null;
         return;
       }
-      if (state.activeWordEl) state.activeWordEl.classList.remove(HIGHLIGHT_CLASS);
-      spans[i].classList.add(HIGHLIGHT_CLASS);
-      state.activeWordEl = spans[i];
+      highlightWordAt(segment, words[i]);
       i++;
     }, intervalMs);
   }
@@ -375,6 +664,7 @@
     state.boundaryWatchdog = null;
     state.fallbackTimer = null;
   }
+
 
   // On a page's very first speechSynthesis use, getVoices() can come back empty until the
   // async 'voiceschanged' event fires — if play() starts before then, pickVoiceFor() finds
@@ -410,33 +700,34 @@
     if (!entries.length) return text;
     let result = text;
     for (const [key, value] of entries) {
-      const escaped = key.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      result = result.replace(new RegExp(`\\b${escaped}\\b`, 'gi'), value);
+      const trimmed = key.trim();
+      const escaped = trimmed.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const leading = /^\w/.test(trimmed) ? '\\b' : '(?<=[\\s(\\[{\"\']|^)';
+      const trailing = /\w$/.test(trimmed) ? '\\b' : '(?=[\\s)\\]}\"\'.,!?:;]|$|\\b)';
+      result = result.replace(new RegExp(leading + escaped + trailing, 'gi'), value);
     }
     return result;
   }
 
   function speakCurrent() {
-    if (!state.playing) return;
+    // Prevent speaking if playback was stopped or paused while waiting in pauseTimer
+    if (!state.playing || state.paused) return;
     if (state.index >= state.segments.length) {
       stop();
       return;
     }
 
     const segment = state.segments[state.index];
-    // A live settings change re-speaks the same segment without going through onend, so
-    // reuse the existing wrapper rather than wrapping an already-wrapped (now truncated) node.
-    const wrapper = state.settings.highlight ? state.activeSegmentEl || wrapSegment(segment) : null;
-    if (wrapper) state.activeSegmentEl = wrapper;
-    else if (state.settings.highlight) log(`segment ${state.index} could not be wrapped — no word highlighting`);
+    highlightSegment(segment);
     log(`speak ${state.index}/${state.segments.length} (pause ${segment.pauseMs}ms after) →`, preview(segment.text));
 
-    const spokenText = applyPronunciations(segment.text, state.settings.pronunciations);
+    const spokenText = applyPronunciations(segment.text, state.settings?.pronunciations);
     if (spokenText !== segment.text) log('pronunciation substitution', preview(segment.text), '→', preview(spokenText));
 
     const utterance = new SpeechSynthesisUtterance(spokenText);
-    utterance.rate = state.settings.rate;
-    utterance.pitch = state.settings.pitch;
+    state.currentUtterance = utterance;
+    utterance.rate = state.settings?.rate ?? 1;
+    utterance.pitch = state.settings?.pitch ?? 1;
     const voice = pickVoiceFor(segment);
     if (voice) {
       utterance.voice = voice;
@@ -444,51 +735,83 @@
     }
 
     state.sawBoundary = false;
-    if (wrapper) {
-      utterance.onboundary = (event) => {
-        if (event.name && event.name !== 'word') return;
-        state.sawBoundary = true;
-        clearInterval(state.fallbackTimer);
-        state.fallbackTimer = null;
-        highlightWordAt(wrapper, event.charIndex);
-      };
-      state.boundaryWatchdog = setTimeout(() => {
-        if (state.sawBoundary) return;
-        log('no boundary events from this voice — using the estimated highlight timer');
-        startFallbackHighlight(wrapper);
-      }, 400);
-    }
+    utterance.onstart = () => {
+      // Clear browser text selection only after speech actually begins playing
+      clearBrowserSelection();
+      if (!state.boundaryWatchdog && !state.sawBoundary) {
+        state.boundaryWatchdog = setTimeout(() => {
+          if (state.sawBoundary || state.paused || !state.playing) return;
+          log('no boundary events from this voice — using the estimated highlight timer');
+          startFallbackHighlight(segment);
+        }, 400);
+      }
+    };
+
+    utterance.onboundary = (event) => {
+      clearBrowserSelection();
+      if (event.name && event.name !== 'word') return;
+      if (!state.playing || state.paused) return;
+      state.sawBoundary = true;
+      clearInterval(state.fallbackTimer);
+      state.fallbackTimer = null;
+      highlightWordAt(segment, event.charIndex);
+    };
 
     utterance.onend = () => {
+      state.currentUtterance = null;
       stopTimers();
       clearHighlight();
-      if (!state.playing) return;
+      if (!state.playing || state.paused) return;
       state.index++;
-      state.pauseTimer = setTimeout(speakCurrent, segment.pauseMs);
+      // Inter-sentence / punctuation pause: waits pauseMs before speaking the next segment.
+      // If paused during this window, pause() cancels pauseTimer to prevent highlight jumping.
+      if (segment.pauseMs > 0) {
+        state.pauseTimer = setTimeout(speakCurrent, segment.pauseMs);
+      } else {
+        speakCurrent();
+      }
     };
 
     utterance.onerror = (event) => {
       if (event.error === 'interrupted' || event.error === 'canceled') return;
       stopTimers();
+      if (!state.playing || state.paused) return;
       state.index++;
-      if (state.playing) state.pauseTimer = setTimeout(speakCurrent, segment.pauseMs);
+      if (segment.pauseMs > 0) {
+        state.pauseTimer = setTimeout(speakCurrent, segment.pauseMs);
+      } else {
+        speakCurrent();
+      }
     };
 
+    notifyStatus();
     speechSynthesis.speak(utterance);
   }
 
   // Drop the leading part of a segment so speech begins at the word containing `offset`.
-  function trimToWord(segment, offset) {
-    const text = segment.text;
-    let start = Math.max(0, Math.min(offset, text.length - 1));
-    if (/\s/.test(text[start])) {
-      while (start < text.length && /\s/.test(text[start])) start++;
+  function trimSegmentToOffset(segment, offsetInSegment) {
+    let start = Math.max(0, Math.min(offsetInSegment, segment.text.length - 1));
+    if (/\s/.test(segment.text[start])) {
+      while (start < segment.text.length && /\s/.test(segment.text[start])) start++;
     } else {
-      while (start > 0 && !/\s/.test(text[start - 1])) start--;
+      while (start > 0 && !/\s/.test(segment.text[start - 1])) start--;
     }
-    if (start <= 0 || start >= text.length) return;
-    segment.nodeStart += start;
-    segment.text = text.slice(start);
+    if (start <= 0 || start >= segment.text.length) return;
+
+    segment.text = segment.text.slice(start);
+    const newTargets = [];
+    for (const t of segment.targets) {
+      if (t.endInSegment <= start) continue;
+      const trimStart = Math.max(0, start - t.startInSegment);
+      newTargets.push({
+        node: t.node,
+        startInNode: t.startInNode + trimStart,
+        endInNode: t.endInNode,
+        startInSegment: Math.max(0, t.startInSegment - start),
+        endInSegment: t.endInSegment - start,
+      });
+    }
+    segment.targets = newTargets;
   }
 
   // Segment containing the anchored word, trimmed to start at that word. Returns -1 when
@@ -513,17 +836,20 @@
     let candidates = 0;
     for (let i = 0; i < state.segments.length; i++) {
       const segment = state.segments[i];
-      const base = baseOffsets.get(segment.node);
-      if (base === undefined) continue;
-      candidates++;
-      const start = base + segment.nodeStart;
-      if (anchor.offset >= start && anchor.offset < start + segment.text.length) {
-        trimToWord(segment, anchor.offset - start);
-        log(`anchor matched segment ${i} →`, preview(segment.text));
-        return i;
+      for (const target of segment.targets) {
+        const base = baseOffsets.get(target.node);
+        if (base === undefined) continue;
+        candidates++;
+        const start = base + target.startInNode;
+        const end = base + target.endInNode;
+        if (anchor.offset >= start && anchor.offset < end) {
+          const offsetInSegment = target.startInSegment + (anchor.offset - start);
+          trimSegmentToOffset(segment, offsetInSegment);
+          log(`anchor matched segment ${i} →`, preview(segment.text));
+          return i;
+        }
+        if (following < 0 && start >= anchor.offset) following = i;
       }
-      // Anchor landed between segments (whitespace, skipped markup) — take the next one.
-      if (following < 0 && start >= anchor.offset) following = i;
     }
 
     if (!candidates) {
@@ -540,7 +866,7 @@
   function indexAtElement(el) {
     if (!el) return 0;
     for (let i = 0; i < state.segments.length; i++) {
-      const parent = state.segments[i].node.parentElement;
+      const parent = state.segments[i].targets[0]?.node.parentElement;
       if (!parent) continue;
       if (el === parent || el.contains(parent)) return i;
       if (el.compareDocumentPosition(parent) & Node.DOCUMENT_POSITION_FOLLOWING) return i;
@@ -556,7 +882,7 @@
     const startFrom = options.fromHere ? state.lastContextTarget : null;
     const range = options.selection ? state.lastContextRange : null;
 
-    if (!options.fromHere && !options.selection && state.paused) {
+    if (!options.fromHere && !options.selection && !options.anchor && state.paused) {
       resume();
       return status();
     }
@@ -592,7 +918,7 @@
   // from its start with the new utterance settings, instead of waiting for the next Play.
   async function refreshSettings() {
     const previous = state.settings;
-    state.settings = await ReadAloudSettings.resolveForSite(location.hostname);
+    state.settings = await ReadAloudSettings.resolveForSite(typeof location !== 'undefined' ? location.hostname : '');
     debugLogging = Boolean(state.settings.debugLogging);
 
     const shouldRestart =
@@ -607,40 +933,66 @@
     if (shouldRestart) {
       log('voice/rate/pitch changed while reading — restarting the current segment with the new settings');
       stopTimers();
-      if (state.activeWordEl) {
-        state.activeWordEl.classList.remove(HIGHLIGHT_CLASS);
-        state.activeWordEl = null;
-      }
+      clearHighlight();
       speechSynthesis.cancel();
       speakCurrent();
     }
     return status();
   }
 
+  function notifyStatus() {
+    try {
+      chrome.runtime.sendMessage({ type: 'statusUpdate', status: status() }).catch?.(() => {});
+    } catch {
+      // Ignore when no listener exists
+    }
+  }
+
+  // Pauses playback immediately and cancels all pending timers.
+  // Critical: stopTimers() ensures any pending inter-sentence pauseTimer or fallbackTimer
+  // does not trigger the next sentence or advance highlighting while paused.
   function pause() {
-    if (!state.playing) return status();
+    if (!state.playing || state.paused) return status();
     state.paused = true;
-    clearInterval(state.fallbackTimer);
-    state.fallbackTimer = null;
+    stopTimers();
     speechSynthesis.pause();
+    notifyStatus();
     return status();
   }
 
+  // Resumes playback:
+  // - If paused mid-utterance, resumes the browser's speech synthesis engine.
+  // - If paused during an inter-sentence pause (speechSynthesis is idle), triggers speakCurrent()
+  //   so reading resumes at the next segment without waiting indefinitely.
   function resume() {
     if (!state.paused) return status();
     state.paused = false;
-    speechSynthesis.resume();
+    if (speechSynthesis.speaking) {
+      speechSynthesis.resume();
+      setTimeout(() => {
+        if (!state.paused && state.playing && speechSynthesis.paused) {
+          log('speechSynthesis.resume stalled — re-speaking current segment');
+          speechSynthesis.cancel();
+          speakCurrent();
+        }
+      }, 150);
+    } else {
+      speakCurrent();
+    }
+    notifyStatus();
     return status();
   }
 
   function stop() {
     state.playing = false;
     state.paused = false;
+    state.currentUtterance = null;
     stopTimers();
     speechSynthesis.cancel();
     unwrapAll();
     state.segments = [];
     state.index = 0;
+    notifyStatus();
     return status();
   }
 
@@ -652,20 +1004,26 @@
     state.index = Math.max(0, Math.min(state.segments.length - 1, state.index + delta));
     state.paused = false;
     if (state.playing) speakCurrent();
+    else notifyStatus();
     return status();
   }
 
   function status() {
+    let activeVoice = null;
+    if (state.playing && state.segments[state.index]) {
+      activeVoice = state.segments[state.index].sentenceIndex % 2 === 0 ? 'A' : 'B';
+    }
     return {
       playing: state.playing,
       paused: state.paused,
       index: state.index,
       total: state.segments.length,
-      hostname: location.hostname,
+      hostname: typeof location !== 'undefined' ? location.hostname : '',
+      activeVoice,
     };
   }
 
-  chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+  function handleMessage(message, _sender, sendResponse) {
     switch (message?.type) {
       case 'play':
         play().then(sendResponse);
@@ -685,16 +1043,39 @@
       case 'stop':
         sendResponse(stop());
         return false;
-      case 'toggle':
-        if (state.paused) {
-          sendResponse(resume());
-        } else if (state.playing) {
+      case 'toggle': {
+        // 1. If actively playing, pause playback immediately (even if text is selected)
+        if (state.playing && !state.paused) {
           sendResponse(pause());
-        } else {
-          play().then(sendResponse);
-          return true;
+          return false;
         }
-        return false;
+
+        // Check if a word or phrase is currently selected
+        const selection = typeof window !== 'undefined' && window.getSelection ? window.getSelection() : null;
+        let anchor = null;
+        if (selection && selection.rangeCount && !selection.isCollapsed && selection.toString().trim()) {
+          anchor = anchorFromRange(selection.getRangeAt(0));
+          if (anchor) {
+            log('starting playback from selected word', anchor);
+          }
+        }
+
+        // 2. If paused:
+        // If text is selected, start playing from that selected word; otherwise resume where paused
+        if (state.paused) {
+          if (anchor) {
+            play({ anchor }).then(sendResponse);
+            return true;
+          }
+          sendResponse(resume());
+          return false;
+        }
+
+        // 3. If stopped (nothing is playing):
+        // If text is selected, start from that selected word; otherwise start from top
+        play(anchor ? { anchor } : {}).then(sendResponse);
+        return true;
+      }
       case 'skipNext':
         sendResponse(skip(1));
         return false;
@@ -710,34 +1091,70 @@
       default:
         return false;
     }
-  });
+  }
 
-  // Selecting text mid-read jumps playback to the first selected word.
-  document.addEventListener(
-    'mouseup',
-    () => {
-      if (!state.playing || !state.settings?.jumpOnSelect) return;
-      // Selection isn't finalised until after the mouseup handlers run.
-      setTimeout(() => {
-        if (!state.playing) return;
-        const selection = window.getSelection();
-        if (!selection || !selection.rangeCount || selection.isCollapsed) return;
+  if (typeof chrome !== 'undefined' && chrome.runtime?.onMessage?.addListener) {
+    chrome.runtime.onMessage.addListener(handleMessage);
+  }
 
-        const range = selection.getRangeAt(0);
-        const container =
-          range.startContainer.nodeType === Node.TEXT_NODE ? range.startContainer.parentElement : range.startContainer;
-        // Don't hijack selections inside form fields or editors.
-        if (container?.closest?.('input, textarea, [contenteditable=""], [contenteditable="true"]')) return;
+  // Selecting text mid-read jumps playback to the first selected word (only while actively reading, not when paused).
+  if (typeof document !== 'undefined') {
+    document.addEventListener(
+      'mouseup',
+      () => {
+        if (!state.playing || state.paused || !state.settings?.jumpOnSelect) return;
+        // Selection isn't finalised until after the mouseup handlers run.
+        setTimeout(() => {
+          if (!state.playing || state.paused) return;
+          const selection = window.getSelection();
+          if (!selection || !selection.rangeCount || selection.isCollapsed) return;
 
-        const anchor = makeAnchor(range.startContainer, range.startOffset);
-        if (anchor) {
-          log('selection made while reading — jumping to it');
-          play({ anchor });
-        }
-      }, 0);
-    },
-    true,
-  );
+          const range = selection.getRangeAt(0);
+          const container =
+            range.startContainer.nodeType === Node.TEXT_NODE ? range.startContainer.parentElement : range.startContainer;
+          // Don't hijack selections inside form fields or editors.
+          if (container?.closest?.('input, textarea, [contenteditable=""], [contenteditable="true"]')) return;
 
-  window.addEventListener('pagehide', stop);
+          const anchor = anchorFromRange(range);
+          if (anchor) {
+            log('selection made while reading — jumping to it');
+            play({ anchor });
+          }
+        }, 0);
+      },
+      true,
+    );
+  }
+
+  if (typeof window !== 'undefined') {
+    window.addEventListener('pagehide', stop);
+  }
+
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = {
+      state,
+      BLOCK_TAGS,
+      SKIP_TAGS,
+      getBlockContainer,
+      collectBlocks,
+      buildSegments,
+      splitSentences,
+      pauseAfter,
+      endsSentence,
+      getTargetsForSpan,
+      anchorFromRange,
+      clearBrowserSelection,
+      trimSegmentToOffset,
+      indexAtAnchor,
+      handleMessage,
+      applyPronunciations,
+      play,
+      pause,
+      resume,
+      stop,
+      skip,
+      status,
+      refreshSettings,
+    };
+  }
 })();

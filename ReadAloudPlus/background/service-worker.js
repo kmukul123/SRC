@@ -96,8 +96,13 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   (async () => {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
     if (!tab) throw new Error('No active tab.');
-    await ensureInjected(tab.id, tab.url);
-    const response = await chrome.tabs.sendMessage(tab.id, message.payload);
+    let response;
+    try {
+      response = await chrome.tabs.sendMessage(tab.id, message.payload);
+    } catch {
+      await ensureInjected(tab.id, tab.url);
+      response = await chrome.tabs.sendMessage(tab.id, message.payload);
+    }
     sendResponse({ ok: true, response, url: tab.url });
   })().catch((error) => sendResponse({ ok: false, error: error.message }));
   return true;

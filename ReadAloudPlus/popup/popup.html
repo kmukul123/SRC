@@ -17,12 +17,18 @@
     <p id="shortcutHint" class="muted shortcut-hint">Shortcut: <kbd id="shortcutKey">Alt+R</kbd> play/pause</p>
 
     <div class="voice-field">
-      <span class="field-label">Voice A <span class="muted">(odd sentences)</span></span>
+      <div class="field-label">
+        <span>Voice A <span class="muted">(odd sentences)</span></span>
+        <span id="voiceABadge" class="speaking-badge" hidden>🔊 Speaking</span>
+      </div>
       <div id="voiceA" class="readonly-voice" title="Click to change in Settings">Browser default</div>
     </div>
 
     <div class="voice-field">
-      <span class="field-label">Voice B <span class="muted">(even sentences)</span></span>
+      <div class="field-label">
+        <span>Voice B <span class="muted">(even sentences)</span></span>
+        <span id="voiceBBadge" class="speaking-badge" hidden>🔊 Speaking</span>
+      </div>
       <div id="voiceB" class="readonly-voice" title="Click to change in Settings">Browser default</div>
     </div>
 

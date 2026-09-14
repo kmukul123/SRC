@@ -1,4 +1,4 @@
-const FIELDS = ['sentencePauseMs', 'commaPauseMs', 'otherPauseMs'];
+const FIELDS = ['sentencePauseMs', 'commaPauseMs'];
 const els = {
   voiceFilter: document.getElementById('voiceFilter'),
   voiceSearchFilter: document.getElementById('voiceSearchFilter'),
@@ -250,7 +250,7 @@ function speakTest(text) {
   if (!text.trim()) return;
   speechSynthesis.cancel();
   const utterance = new SpeechSynthesisUtterance(text);
-  utterance.rate = Number(els.rate.value) || 1.5;
+  utterance.rate = Number(els.rate.value) || 1.4;
   utterance.pitch = Number(els.pitch.value) || 1;
   const voice = speechSynthesis.getVoices().find((v) => v.voiceURI === els.voiceA.value);
   if (voice) {

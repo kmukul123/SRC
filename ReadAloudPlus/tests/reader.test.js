@@ -418,6 +418,7 @@ const {
   indexAtAnchor,
   handleMessage,
   applyPronunciations,
+  applyPronunciationsWithMap,
   play,
   pause,
   resume,
@@ -675,6 +676,25 @@ test('Suite 2: Strict sentence/comma pauses and voice alternation parity', async
 
     const s3 = applyPronunciations('We use e.g. Docker here.', pronunciations);
     assert.equal(s3, 'We use Docker here.');
+  });
+
+  await t.test('applyPronunciationsWithMap keeps boundary indices precisely aligned with original text for highlighting', () => {
+    // 1. Word replacement ("SQL" -> "sequel")
+    const res1 = applyPronunciationsWithMap('I write SQL queries every day.', { 'SQL': 'sequel' });
+    assert.equal(res1.spokenText, 'I write sequel queries every day.');
+    // When "sequel" is spoken at spoken index 8:
+    const origSQL = res1.mapIndex(8);
+    assert.equal(origSQL, 8, 'Points to start of "SQL"');
+    // When "queries" is spoken at spoken index 15:
+    const origQueries = res1.mapIndex(15);
+    assert.equal(origQueries, 12, 'Points to start of "queries" in original string');
+
+    // 2. Word skipping ("e.g." -> "")
+    const res2 = applyPronunciationsWithMap('We use e.g. Docker here.', { 'e.g.': '' });
+    assert.equal(res2.spokenText, 'We use Docker here.');
+    // When "Docker" is spoken at spoken index 7:
+    const origDocker = res2.mapIndex(7);
+    assert.equal(origDocker, 12, 'Points to start of "Docker" in original string, skipping "e.g." completely');
   });
 });
 

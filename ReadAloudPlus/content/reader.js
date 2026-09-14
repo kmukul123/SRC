@@ -634,12 +634,14 @@
     }
   }
 
-  function startFallbackHighlight(segment) {
+  function startFallbackHighlight(segment, spokenText, mapIndex) {
     const words = [];
     const wordRegex = /\S+/g;
     let match;
-    while ((match = wordRegex.exec(segment.text))) {
-      words.push(match.index);
+    const textToScan = spokenText || segment.text;
+    while ((match = wordRegex.exec(textToScan))) {
+      const origIdx = mapIndex ? mapIndex(match.index) : match.index;
+      words.push(origIdx);
     }
     if (!words.length) return;
     const wordsPerSecond = 2.7 * (state.settings.rate || 1);
@@ -695,25 +697,120 @@
   // case-insensitive, so "SQL" matches "SQL"/"sql" but not the "SQL" inside "SQLite".
   // Only the text handed to the utterance changes; the DOM/highlighting keeps the
   // original word, so word-boundary sync can drift slightly within a substituted segment.
-  function applyPronunciations(text, pronunciations) {
+  function applyPronunciationsWithMap(text, pronunciations) {
     const entries = Object.entries(pronunciations || {}).filter(([key]) => key.trim());
-    if (!entries.length) return text;
-    let result = text;
-    let hasSkipped = false;
+    if (!entries.length) {
+      return { spokenText: text, mapIndex: (i) => i };
+    }
+
+    const matches = [];
     for (const [key, value] of entries) {
       const trimmed = key.trim();
       const escaped = trimmed.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       const leading = /^\w/.test(trimmed) ? '\\b' : '(?<=[\\s(\\[{\"\']|^)';
       const trailing = /\w$/.test(trimmed) ? '\\b' : '(?=[\\s)\\]}\"\'.,!?:;]|$|\\b)';
-      const replacement = value ?? '';
-      if (!replacement) hasSkipped = true;
-      result = result.replace(new RegExp(leading + escaped + trailing, 'gi'), replacement);
+      const regex = new RegExp(leading + escaped + trailing, 'gi');
+      let m;
+      while ((m = regex.exec(text)) !== null) {
+        matches.push({
+          start: m.index,
+          end: m.index + m[0].length,
+          matchText: m[0],
+          replacement: value ?? '',
+        });
+      }
     }
-    if (hasSkipped) {
-      // Clean up multiple spaces left behind by deleted/skipped words (e.g. "foo  bar" -> "foo bar")
-      result = result.replace(/[ \t]{2,}/g, ' ');
+
+    if (!matches.length) {
+      return { spokenText: text, mapIndex: (i) => i };
     }
-    return result;
+
+    // Sort by start position
+    matches.sort((a, b) => a.start - b.start);
+
+    // Keep non-overlapping matches
+    const nonOverlapping = [];
+    let lastEnd = -1;
+    for (const m of matches) {
+      if (m.start >= lastEnd) {
+        nonOverlapping.push(m);
+        lastEnd = m.end;
+      }
+    }
+
+    let spokenText = '';
+    const ranges = [];
+    let origPos = 0;
+
+    for (const m of nonOverlapping) {
+      // Preceding unchanged slice
+      if (m.start > origPos) {
+        const slice = text.slice(origPos, m.start);
+        const spokenStart = spokenText.length;
+        spokenText += slice;
+        ranges.push({
+          spokenStart,
+          spokenEnd: spokenText.length,
+          origStart: origPos,
+          origEnd: m.start,
+          isReplacement: false,
+        });
+      }
+
+      let replacement = m.replacement;
+      let matchEnd = m.end;
+
+      // When skipping a word, absorb an adjacent trailing space to avoid double spacing
+      if (!replacement && text[matchEnd] === ' ') {
+        matchEnd++;
+      }
+
+      const spokenStart = spokenText.length;
+      spokenText += replacement;
+      ranges.push({
+        spokenStart,
+        spokenEnd: spokenText.length,
+        origStart: m.start,
+        origEnd: matchEnd,
+        isReplacement: true,
+      });
+
+      origPos = matchEnd;
+    }
+
+    // Trailing unchanged slice
+    if (origPos < text.length) {
+      const slice = text.slice(origPos);
+      const spokenStart = spokenText.length;
+      spokenText += slice;
+      ranges.push({
+        spokenStart,
+        spokenEnd: spokenText.length,
+        origStart: origPos,
+        origEnd: text.length,
+        isReplacement: false,
+      });
+    }
+
+    function mapIndex(spokenIdx) {
+      if (spokenIdx < 0) return 0;
+      for (const r of ranges) {
+        if (spokenIdx >= r.spokenStart && spokenIdx < r.spokenEnd) {
+          if (r.isReplacement) {
+            return r.origStart;
+          }
+          return r.origStart + (spokenIdx - r.spokenStart);
+        }
+      }
+      const last = ranges[ranges.length - 1];
+      return last ? last.origEnd : text.length;
+    }
+
+    return { spokenText, mapIndex };
+  }
+
+  function applyPronunciations(text, pronunciations) {
+    return applyPronunciationsWithMap(text, pronunciations).spokenText;
   }
 
   function speakCurrent() {
@@ -725,7 +822,7 @@
     }
 
     const segment = state.segments[state.index];
-    const spokenText = applyPronunciations(segment.text, state.settings?.pronunciations);
+    const { spokenText, mapIndex } = applyPronunciationsWithMap(segment.text, state.settings?.pronunciations);
     if (spokenText !== segment.text) log('pronunciation substitution', preview(segment.text), '→', preview(spokenText));
 
     if (!spokenText.trim()) {
@@ -757,7 +854,7 @@
         state.boundaryWatchdog = setTimeout(() => {
           if (state.sawBoundary || state.paused || !state.playing) return;
           log('no boundary events from this voice — using the estimated highlight timer');
-          startFallbackHighlight(segment);
+          startFallbackHighlight(segment, spokenText, mapIndex);
         }, 400);
       }
     };
@@ -769,7 +866,8 @@
       state.sawBoundary = true;
       clearInterval(state.fallbackTimer);
       state.fallbackTimer = null;
-      highlightWordAt(segment, event.charIndex);
+      const origCharIndex = mapIndex(event.charIndex);
+      highlightWordAt(segment, origCharIndex);
     };
 
     utterance.onend = () => {
@@ -1163,6 +1261,7 @@
       indexAtAnchor,
       handleMessage,
       applyPronunciations,
+      applyPronunciationsWithMap,
       play,
       pause,
       resume,

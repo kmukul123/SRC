@@ -835,6 +835,31 @@ test('Suite 3: Keyboard shortcut toggle command state machine', async (t) => {
     assert.equal(state.playing, true);
   });
 
+  await t.test('exact user scenario: pause during inter-sentence pause due to end of line and toggle resumes next segment cleanly', () => {
+    state.playing = true;
+    state.paused = false;
+    state.segments = [
+      { text: 'First sentence.', sentenceIndex: 0, pauseMs: 400, targets: [] },
+      { text: 'Second sentence.', sentenceIndex: 1, pauseMs: 400, targets: [] },
+    ];
+    state.index = 1; // Utterance 0 finished and index incremented for pauseTimer
+    state.currentUtterance = null;
+    state.pauseTimer = setTimeout(() => {}, 400);
+
+    // 1. Press shortcut during the end-of-line gap
+    handleMessage({ type: 'toggle' }, null, () => {});
+    assert.equal(state.paused, true, 'Should pause during the end-of-line gap');
+    assert.equal(state.pauseTimer, null, 'pauseTimer must be cleared');
+
+    // 2. Press shortcut again to resume
+    handleMessage({ type: 'toggle' }, null, () => {});
+    assert.equal(state.paused, false, 'Should be unpaused');
+    assert.equal(state.playing, true, 'Should be playing');
+    assert.equal(state.index, 1, 'Maintains next segment index');
+    assert.ok(spokenUtterances.length > 0, 'New utterance must be queued');
+    assert.equal(spokenUtterances[spokenUtterances.length - 1].text, 'Second sentence.');
+  });
+
   await t.test('when stopped and text is selected, toggle starts playback from selected word anchor', async () => {
     state.playing = false;
     state.paused = false;

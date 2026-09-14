@@ -1111,7 +1111,12 @@
     if (!state.playing || state.paused) return status();
     state.paused = true;
     stopTimers();
-    speechSynthesis.pause();
+    if (state.currentUtterance && speechSynthesis.speaking) {
+      speechSynthesis.pause();
+    } else {
+      // Paused during inter-sentence pause (speechSynthesis idle) — cancel any residual engine state
+      speechSynthesis.cancel();
+    }
     notifyStatus();
     return status();
   }
@@ -1123,16 +1128,20 @@
   function resume() {
     if (!state.paused) return status();
     state.paused = false;
-    if (speechSynthesis.speaking) {
+    if (state.currentUtterance && speechSynthesis.speaking) {
       speechSynthesis.resume();
       setTimeout(() => {
-        if (!state.paused && state.playing && speechSynthesis.paused) {
+        if (!state.paused && state.playing && (speechSynthesis.paused || !speechSynthesis.speaking)) {
           log('speechSynthesis.resume stalled — re-speaking current segment');
           speechSynthesis.cancel();
           speakCurrent();
         }
       }, 150);
     } else {
+      // Paused during inter-sentence pause or engine is idle:
+      // Ensure engine is unpaused and fresh before speaking the segment
+      speechSynthesis.resume();
+      speechSynthesis.cancel();
       speakCurrent();
     }
     notifyStatus();

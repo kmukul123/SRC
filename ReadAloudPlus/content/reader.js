@@ -347,19 +347,28 @@
     if (!rawParts.length) return [{ text, start: 0 }];
 
     // Intl.Segmenter splits on raw line breaks (\n) even mid-sentence.
-    // Merge back chunks that were only split by line breaks without terminal punctuation (. ! ?).
+    // Merge back chunks that were only split by line breaks without terminal punctuation (. ! ?),
+    // or chunks where a period is immediately followed by a letter/digit (e.g. reader.js, 3.14).
     const merged = [];
     for (const part of rawParts) {
-      if (merged.length > 0 && !endsSentence(merged[merged.length - 1].text)) {
-        merged[merged.length - 1].text += part.text;
-      } else {
-        merged.push({ text: part.text, start: part.start });
+      if (merged.length > 0) {
+        const prevText = merged[merged.length - 1].text;
+        // 1-character lookahead: if previous chunk ended with '.' (no space) and next chunk starts with alphanumeric (no space)
+        if (/\.$/.test(prevText) && /^[a-zA-Z0-9]/.test(part.text)) {
+          merged[merged.length - 1].text += part.text;
+          continue;
+        }
+        if (!endsSentence(prevText)) {
+          merged[merged.length - 1].text += part.text;
+          continue;
+        }
       }
+      merged.push({ text: part.text, start: part.start });
     }
     return merged;
   }
 
-  const ABBR_REGEX = /(?:^|\s|\()(?:e\.g|i\.e|etc|vs|mr|mrs|ms|dr|prof|inc|ltd|jr|sr|co|corp|approx|dept|fig|est|no|vol)\.$/i;
+  const ABBR_REGEX = /(?:^|\s|\()(?:e\.g|i\.e|etc|vs|mr|mrs|ms|dr|prof|inc|ltd|jr|sr|co|corp|approx|dept|fig|est|no|vol)\.[,]?$/i;
 
   // The punctuation that ends a segment decides how long we pause after speaking it.
   // Closing quotes/brackets are stripped first so `He said "Stop."` still counts as a
@@ -418,22 +427,56 @@
           // Voice parity remains consistent across all clauses of the sentence.
           const commaRegex = /[^,、，]+[,、，]?/g;
           let match;
+          let pendingClause = null;
           while ((match = commaRegex.exec(sentence.text))) {
-            const clauseText = match[0];
-            if (!clauseText.trim()) continue;
+            const rawClause = match[0];
+            if (!rawClause.trim()) continue;
             const clauseStartInBlock = sentence.start + match.index;
-            const clauseEndInBlock = clauseStartInBlock + clauseText.length;
-            const targets = getTargetsForSpan(block.chunks, clauseStartInBlock, clauseEndInBlock);
-            if (!targets.length) continue;
+            const clauseEndInBlock = clauseStartInBlock + rawClause.length;
 
-            const pauseMs = pauseAfter(clauseText, settings);
-            segments.push({
-              targets,
-              text: clauseText,
-              pauseMs,
-              sentenceIndex,
-            });
-            previousEndedSentence = endsSentence(clauseText);
+            if (pendingClause) {
+              pendingClause.text += rawClause;
+              pendingClause.endInBlock = clauseEndInBlock;
+            } else {
+              pendingClause = {
+                text: rawClause,
+                startInBlock: clauseStartInBlock,
+                endInBlock: clauseEndInBlock,
+              };
+            }
+
+            const trimmedClause = pendingClause.text.trimEnd().replace(/["'”’)\]}»]+$/u, '');
+            // If clause ends with an abbreviation like "e.g.," or "i.e.,", don't split here — keep going to merge with following clause
+            if (ABBR_REGEX.test(trimmedClause)) {
+              continue;
+            }
+
+            const targets = getTargetsForSpan(block.chunks, pendingClause.startInBlock, pendingClause.endInBlock);
+            if (targets.length) {
+              const pauseMs = pauseAfter(pendingClause.text, settings);
+              segments.push({
+                targets,
+                text: pendingClause.text,
+                pauseMs,
+                sentenceIndex,
+              });
+              previousEndedSentence = endsSentence(pendingClause.text);
+            }
+            pendingClause = null;
+          }
+
+          if (pendingClause) {
+            const targets = getTargetsForSpan(block.chunks, pendingClause.startInBlock, pendingClause.endInBlock);
+            if (targets.length) {
+              const pauseMs = pauseAfter(pendingClause.text, settings);
+              segments.push({
+                targets,
+                text: pendingClause.text,
+                pauseMs,
+                sentenceIndex,
+              });
+              previousEndedSentence = endsSentence(pendingClause.text);
+            }
           }
         } else {
           const sentStartInBlock = sentence.start;

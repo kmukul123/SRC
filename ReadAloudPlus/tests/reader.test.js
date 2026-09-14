@@ -634,11 +634,39 @@ test('Suite 2: Strict sentence/comma pauses and voice alternation parity', async
     assert.match(sentences[0].text, /\(e\.g\. Docker, Podman\) for deployment\./);
     assert.match(sentences[1].text, /^Next sentence\./);
 
-    // pauseAfter on "e.g." must return 0ms, NOT sentencePauseMs (400ms)
+    // pauseAfter on "e.g." and "e.g.," must return 0ms, NOT sentencePauseMs or commaPauseMs
     assert.equal(pauseAfter('e.g.', { sentencePauseMs: 400, commaPauseMs: 150 }), 0);
+    assert.equal(pauseAfter('e.g.,', { sentencePauseMs: 400, commaPauseMs: 150 }), 0);
+    assert.equal(pauseAfter('(e.g.,)', { sentencePauseMs: 400, commaPauseMs: 150 }), 0);
     assert.equal(pauseAfter('(e.g.', { sentencePauseMs: 400, commaPauseMs: 150 }), 0);
     assert.equal(pauseAfter('i.e.', { sentencePauseMs: 400, commaPauseMs: 150 }), 0);
+    assert.equal(pauseAfter('i.e.,', { sentencePauseMs: 400, commaPauseMs: 150 }), 0);
     assert.equal(pauseAfter('Dr.', { sentencePauseMs: 400, commaPauseMs: 150 }), 0);
+
+    // 1-character lookahead: filenames and decimals are not treated as sentence boundaries
+    const codeText = 'Check reader.js and manifest.json with version 1.2 or 3.14. Done.';
+    const codeSentences = splitSentences(codeText);
+    assert.equal(codeSentences.length, 2, 'Should not split on reader.js, manifest.json, 1.2, or 3.14');
+    assert.match(codeSentences[0].text, /Check reader\.js and manifest\.json with version 1\.2 or 3\.14\./);
+    assert.match(codeSentences[1].text, /^Done\./);
+  });
+
+  await t.test('buildSegments does not strand e.g., as isolated clause when comma splitting', () => {
+    const p = createEl('P', [
+      'You can choose tools, e.g., Docker, for containers.',
+    ]);
+    mockBody.childNodes = [p];
+    p.parentElement = mockBody;
+
+    const segments = buildSegments({ sentencePauseMs: 400, commaPauseMs: 150 }, null, null);
+    // Should NOT have a segment whose text is just " e.g.,"
+    const egSegment = segments.find((s) => s.text.trim() === 'e.g.,');
+    assert.equal(egSegment, undefined, 'e.g., must not be isolated into its own utterance');
+
+    // It should be merged with the following phrase
+    const mergedWithEg = segments.find((s) => s.text.includes('e.g.,'));
+    assert.ok(mergedWithEg, 'Should find segment containing e.g.,');
+    assert.match(mergedWithEg.text, /e\.g\., Docker,/);
   });
 
   await t.test('applyPronunciations handles abbreviations like e.g. without punctuation regex issues', () => {

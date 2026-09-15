@@ -39,7 +39,11 @@
   "commands": {
     "toggle-read-aloud": {
       "suggested_key": {
-        "default": "Alt+R"
+        "default": "Alt+R",
+        "windows": "Ctrl+Q",
+        "mac": "Alt+Q",
+        "linux": "Alt+R",
+        "chromeos": "Alt+R"
       },
       "description": "Play/pause reading aloud"
     }

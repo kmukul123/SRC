@@ -48,8 +48,16 @@ async function writeRaw(value) {
 
 async function loadSettings() {
   const stored = await readRaw();
+  const global = { ...DEFAULT_GLOBAL, ...(stored?.global || {}) };
+  // Migrate existing profiles holding the old default speed (1.5) to the new default (1.4)
+  if (stored?.global && stored.global.rate === 1.5 && !stored.rate14Migrated) {
+    global.rate = 1.4;
+    stored.global.rate = 1.4;
+    stored.rate14Migrated = true;
+    writeRaw(stored).catch(() => {});
+  }
   return {
-    global: { ...DEFAULT_GLOBAL, ...(stored?.global || {}) },
+    global,
     perSite: stored?.perSite || {},
   };
 }
@@ -57,6 +65,7 @@ async function loadSettings() {
 async function saveGlobal(patch) {
   const settings = await loadSettings();
   settings.global = { ...settings.global, ...patch };
+  settings.rate14Migrated = true;
   await writeRaw(settings);
   return settings;
 }

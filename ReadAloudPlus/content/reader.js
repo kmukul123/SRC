@@ -687,7 +687,7 @@
       words.push(origIdx);
     }
     if (!words.length) return;
-    const wordsPerSecond = 2.7 * (state.settings.rate || 1);
+    const wordsPerSecond = 2.7 * (state.settings?.rate || 1.4);
     const intervalMs = Math.max(120, 1000 / wordsPerSecond);
     let i = 0;
     state.fallbackTimer = setInterval(() => {
@@ -881,7 +881,7 @@
 
     const utterance = new SpeechSynthesisUtterance(spokenText);
     state.currentUtterance = utterance;
-    utterance.rate = state.settings?.rate ?? 1;
+    utterance.rate = state.settings?.rate ?? 1.4;
     utterance.pitch = state.settings?.pitch ?? 1;
     const voice = pickVoiceFor(segment);
     if (voice) {

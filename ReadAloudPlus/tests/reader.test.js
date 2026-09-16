@@ -362,8 +362,8 @@ globalThis.chrome = {
 
 globalThis.ReadAloudSettings = {
   DEFAULT_GLOBAL: {
-    sentencePauseMs: 400,
-    commaPauseMs: 150,
+    sentencePauseMs: 1000,
+    commaPauseMs: 0,
     rate: 1.4,
     pitch: 1,
     voiceAURI: 'voice-a',
@@ -373,8 +373,8 @@ globalThis.ReadAloudSettings = {
     pronunciations: {},
   },
   resolveForSite: async () => ({
-    sentencePauseMs: 400,
-    commaPauseMs: 150,
+    sentencePauseMs: 1000,
+    commaPauseMs: 0,
     rate: 1.4,
     pitch: 1,
     voiceAURI: 'voice-a',
@@ -385,8 +385,8 @@ globalThis.ReadAloudSettings = {
   }),
   loadSettings: async () => ({
     global: {
-      sentencePauseMs: 400,
-      commaPauseMs: 150,
+      sentencePauseMs: 1000,
+      commaPauseMs: 0,
       rate: 1.4,
       pitch: 1,
       voiceAURI: 'voice-a',

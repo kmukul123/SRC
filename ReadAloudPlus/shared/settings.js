@@ -2,8 +2,8 @@
   if (globalThis.ReadAloudSettings && typeof module === 'undefined') return;
 
   const DEFAULT_GLOBAL = {
-  sentencePauseMs: 400,
-  commaPauseMs: 150,
+  sentencePauseMs: 1000,
+  commaPauseMs: 0,
   rate: 1.4,
   pitch: 1,
   voiceAURI: '',

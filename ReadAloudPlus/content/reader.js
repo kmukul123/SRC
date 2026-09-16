@@ -379,8 +379,8 @@
     const trimmed = text.trimEnd().replace(/["'”’)\]}»]+$/u, '');
     if (ABBR_REGEX.test(trimmed)) return 0;
     const last = trimmed.slice(-1);
-    if (/[.!?…。！？]/u.test(last)) return settings.sentencePauseMs ?? 400;
-    if (/[,、，]/u.test(last)) return settings.commaPauseMs ?? 150;
+    if (/[.!?…。！？]/u.test(last)) return settings.sentencePauseMs ?? 1000;
+    if (/[,、，]/u.test(last)) return settings.commaPauseMs ?? 0;
     return 0;
   }
 

@@ -730,11 +730,23 @@
   }
 
   // Alternates by sentence: even sentenceIndex speaks with Voice A, odd with Voice B.
-  // If both are unset or the same voiceURI, this naturally never actually switches.
+  // If voiceAURI or voiceBURI is unset, automatically resolves two HD voices if available.
   function pickVoiceFor(segment) {
-    const uri = segment.sentenceIndex % 2 === 0 ? state.settings.voiceAURI : state.settings.voiceBURI;
-    if (!uri) return null;
-    return speechSynthesis.getVoices().find((v) => v.voiceURI === uri) || null;
+    const isEven = segment.sentenceIndex % 2 === 0;
+    const uri = isEven ? state.settings?.voiceAURI : state.settings?.voiceBURI;
+    const allVoices = speechSynthesis.getVoices();
+    if (uri) {
+      const found = allVoices.find((v) => v.voiceURI === uri);
+      if (found) return found;
+    }
+    // If not configured or configured voice was not found in browser:
+    // Resolve smart defaults (two HD voices if available)
+    if (typeof ReadAloudSettings !== 'undefined' && ReadAloudSettings.findDefaultVoices) {
+      const defaults = ReadAloudSettings.findDefaultVoices(allVoices);
+      const defaultVoice = isEven ? defaults.voiceA : defaults.voiceB;
+      if (defaultVoice) return defaultVoice;
+    }
+    return null;
   }
 
   // Text-only substitution — the Web Speech API has no phoneme/SSML control, so a
@@ -1340,6 +1352,7 @@
       handleMessage,
       applyPronunciations,
       applyPronunciationsWithMap,
+      pickVoiceFor,
       play,
       pause,
       resume,

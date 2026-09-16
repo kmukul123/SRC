@@ -28,6 +28,9 @@ const els = {
 const pauseEls = Object.fromEntries(FIELDS.map((id) => [id, document.getElementById(id)]));
 
 function isHdVoice(voice) {
+  if (typeof ReadAloudSettings !== 'undefined' && ReadAloudSettings.isHdVoice) {
+    return ReadAloudSettings.isHdVoice(voice);
+  }
   if (!voice || !voice.name) return false;
   return /\b(natural|neural|hd|premium|enhanced|high[- ]quality|studio)\b|\((natural|neural|hd|premium|enhanced)\)/i.test(
     voice.name
@@ -421,7 +424,8 @@ async function load() {
   els.debugLogging.checked = global.debugLogging;
   for (const field of FIELDS) pauseEls[field].value = global[field];
 
-  populateLanguageSuggestions(speechSynthesis.getVoices());
+  const allVoices = speechSynthesis.getVoices();
+  populateLanguageSuggestions(allVoices);
   const savedFilter = global.voiceLangFilter;
   if (savedFilter && savedFilter !== 'auto' && savedFilter !== 'all') {
     els.voiceSearchFilter.value = savedFilter;
@@ -429,7 +433,14 @@ async function load() {
     els.voiceSearchFilter.value = '';
   }
 
-  populateVoices(global.voiceAURI, global.voiceBURI);
+  const defaults =
+    typeof ReadAloudSettings !== 'undefined' && ReadAloudSettings.findDefaultVoices
+      ? ReadAloudSettings.findDefaultVoices(allVoices)
+      : { voiceA: null, voiceB: null };
+  const effectiveA = global.voiceAURI || defaults.voiceA?.voiceURI || '';
+  const effectiveB = global.voiceBURI || defaults.voiceB?.voiceURI || '';
+
+  populateVoices(effectiveA, effectiveB);
   renderSites();
   renderDictionary();
 }

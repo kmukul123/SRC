@@ -45,8 +45,15 @@ function getVoiceDisplayName(uri, voices) {
 
 function updateVoiceDisplay(selectedAURI, selectedBURI) {
   const voices = speechSynthesis.getVoices();
-  const nameA = getVoiceDisplayName(selectedAURI, voices);
-  const nameB = getVoiceDisplayName(selectedBURI, voices);
+  let aURI = selectedAURI;
+  let bURI = selectedBURI;
+  if ((!aURI || !bURI) && typeof ReadAloudSettings !== 'undefined' && ReadAloudSettings.findDefaultVoices) {
+    const defaults = ReadAloudSettings.findDefaultVoices(voices);
+    if (!aURI && defaults.voiceA) aURI = defaults.voiceA.voiceURI;
+    if (!bURI && defaults.voiceB) bURI = defaults.voiceB.voiceURI;
+  }
+  const nameA = getVoiceDisplayName(aURI, voices);
+  const nameB = getVoiceDisplayName(bURI, voices);
 
   if (els.voiceA) {
     els.voiceA.textContent = nameA;

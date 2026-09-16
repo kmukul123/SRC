@@ -360,40 +360,25 @@ globalThis.chrome = {
   },
 };
 
+const realSettings = require('../shared/settings.js');
+
 globalThis.ReadAloudSettings = {
+  ...realSettings,
   DEFAULT_GLOBAL: {
-    sentencePauseMs: 1000,
-    commaPauseMs: 0,
-    rate: 1.4,
-    pitch: 1,
+    ...realSettings.DEFAULT_GLOBAL,
     voiceAURI: 'voice-a',
     voiceBURI: 'voice-b',
-    highlight: true,
-    jumpOnSelect: true,
-    pronunciations: {},
   },
   resolveForSite: async () => ({
-    sentencePauseMs: 1000,
-    commaPauseMs: 0,
-    rate: 1.4,
-    pitch: 1,
+    ...realSettings.DEFAULT_GLOBAL,
     voiceAURI: 'voice-a',
     voiceBURI: 'voice-b',
-    highlight: true,
-    jumpOnSelect: true,
-    pronunciations: {},
   }),
   loadSettings: async () => ({
     global: {
-      sentencePauseMs: 1000,
-      commaPauseMs: 0,
-      rate: 1.4,
-      pitch: 1,
+      ...realSettings.DEFAULT_GLOBAL,
       voiceAURI: 'voice-a',
       voiceBURI: 'voice-b',
-      highlight: true,
-      jumpOnSelect: true,
-      pronunciations: {},
     },
   }),
 };
@@ -420,6 +405,7 @@ const {
   handleMessage,
   applyPronunciations,
   applyPronunciationsWithMap,
+  pickVoiceFor,
   play,
   pause,
   resume,
@@ -1351,4 +1337,69 @@ test('Suite 6: Robust pause/resume lifecycle & Chromium pause bug immunity', asy
     assert.equal(state.segments[0].text, 'Sentence number one.', 'Segment 0 text must be fully restored');
   });
 });
+
+test('Suite 7: Default HD voice selection & pairing', async (t) => {
+  const { findDefaultVoices, isHdVoice } = realSettings;
+
+  await t.test('detects HD voices via isHdVoice', () => {
+    assert.equal(isHdVoice({ name: 'Microsoft Jenny Online (Natural) - English (United States)' }), true);
+    assert.equal(isHdVoice({ name: 'Microsoft Guy Online (Natural) - English (United States)' }), true);
+    assert.equal(isHdVoice({ name: 'Microsoft Aria (Natural)' }), true);
+    assert.equal(isHdVoice({ name: 'Samantha (Enhanced)' }), true);
+    assert.equal(isHdVoice({ name: 'Ava (Premium)' }), true);
+    assert.equal(isHdVoice({ name: 'Microsoft David - English (United States)' }), false);
+    assert.equal(isHdVoice({ name: 'Microsoft Zira - English (United States)' }), false);
+  });
+
+  await t.test('findDefaultVoices selects female and male Natural HD voices on Windows Edge/11', () => {
+    const windowsVoices = [
+      { name: 'Microsoft David - English (United States)', lang: 'en-US', voiceURI: 'david' },
+      { name: 'Microsoft Zira - English (United States)', lang: 'en-US', voiceURI: 'zira' },
+      { name: 'Microsoft Jenny Online (Natural) - English (United States)', lang: 'en-US', voiceURI: 'jenny' },
+      { name: 'Microsoft Guy Online (Natural) - English (United States)', lang: 'en-US', voiceURI: 'guy' },
+      { name: 'Microsoft Aria Online (Natural) - English (United States)', lang: 'en-US', voiceURI: 'aria' },
+    ];
+
+    const defaults = findDefaultVoices(windowsVoices, 'en-US');
+    assert.equal(defaults.voiceA.voiceURI, 'jenny', 'Voice A should be Jenny (Female Natural HD)');
+    assert.equal(defaults.voiceB.voiceURI, 'guy', 'Voice B should be Guy (Male Natural HD)');
+  });
+
+  await t.test('findDefaultVoices pairs distinct voices when no HD voices exist', () => {
+    const standardVoices = [
+      { name: 'Microsoft David - English (United States)', lang: 'en-US', voiceURI: 'david' },
+      { name: 'Microsoft Zira - English (United States)', lang: 'en-US', voiceURI: 'zira' },
+      { name: 'Microsoft Mark - English (United States)', lang: 'en-US', voiceURI: 'mark' },
+    ];
+
+    const defaults = findDefaultVoices(standardVoices, 'en-US');
+    assert.equal(defaults.voiceA.voiceURI, 'zira', 'Voice A should be Zira (female)');
+    assert.equal(defaults.voiceB.voiceURI, 'david', 'Voice B should be David (male)');
+  });
+
+  await t.test('pickVoiceFor in reader.js uses HD default voices when voiceAURI and voiceBURI are unset', () => {
+    const originalGetVoices = mockSpeechSynthesis.getVoices;
+    mockSpeechSynthesis.getVoices = () => [
+      { name: 'Microsoft David - English (United States)', lang: 'en-US', voiceURI: 'david' },
+      { name: 'Microsoft Jenny Online (Natural) - English (United States)', lang: 'en-US', voiceURI: 'jenny' },
+      { name: 'Microsoft Guy Online (Natural) - English (United States)', lang: 'en-US', voiceURI: 'guy' },
+    ];
+
+    try {
+      state.settings = { voiceAURI: '', voiceBURI: '' };
+
+      const segmentEven = { sentenceIndex: 0 };
+      const segmentOdd = { sentenceIndex: 1 };
+
+      const voiceEven = pickVoiceFor(segmentEven);
+      const voiceOdd = pickVoiceFor(segmentOdd);
+
+      assert.equal(voiceEven.voiceURI, 'jenny', 'Even sentence (Voice A) should resolve to Jenny');
+      assert.equal(voiceOdd.voiceURI, 'guy', 'Odd sentence (Voice B) should resolve to Guy');
+    } finally {
+      mockSpeechSynthesis.getVoices = originalGetVoices;
+    }
+  });
+});
+
 

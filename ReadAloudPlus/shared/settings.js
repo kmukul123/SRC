@@ -84,6 +84,84 @@ async function clearSite(hostname) {
   return settings;
 }
 
+function isHdVoice(voice) {
+  if (!voice || !voice.name) return false;
+  return /\b(natural|neural|hd|premium|enhanced|high[- ]quality|studio)\b|\((natural|neural|hd|premium|enhanced)\)/i.test(
+    voice.name
+  );
+}
+
+function isFemaleVoice(voice) {
+  if (!voice || !voice.name) return false;
+  return /\b(female|woman|jenny|aria|michelle|samantha|victoria|zira|susan|hazel|heera|catherine|linda|stephanie|sarah|emma|olivia|ava|elvira|denise|celeste|mathilde|brigitte|katja|amalia|elsa|francesca|claudia)\b/i.test(
+    voice.name
+  );
+}
+
+function isMaleVoice(voice) {
+  if (!voice || !voice.name) return false;
+  return /\b(male|man|guy|christopher|eric|roger|steffan|david|george|mark|richard|james|brian|william|john|thomas|alvaro|jorge|henri|paul|stefan|bernd|diego)\b/i.test(
+    voice.name
+  );
+}
+
+// Automatically selects two high-quality/HD voices matching the user's language,
+// preferring one female and one male voice for clean sentence-alternating dialogue.
+function findDefaultVoices(voices, targetLang) {
+  if (!Array.isArray(voices) || voices.length === 0) {
+    return { voiceA: null, voiceB: null };
+  }
+
+  const userLang = (
+    targetLang ||
+    (typeof navigator !== 'undefined' && ((navigator.languages && navigator.languages[0]) || navigator.language)) ||
+    'en-US'
+  ).toLowerCase();
+  const primaryPrefix = userLang.split('-')[0];
+
+  let langPool = voices.filter((v) => {
+    const vLang = (v.lang || '').toLowerCase();
+    return vLang.startsWith(primaryPrefix) || vLang.replace(/_/g, '-').startsWith(primaryPrefix);
+  });
+
+  if (!langPool.length) {
+    langPool = voices.filter((v) => (v.lang || '').toLowerCase().startsWith('en'));
+  }
+  if (!langPool.length) {
+    langPool = voices.slice();
+  }
+
+  const hdVoices = langPool.filter(isHdVoice);
+  const googleVoices = langPool.filter((v) => /\bgoogle\b/i.test(v.name));
+  const pool =
+    hdVoices.length >= 2
+      ? hdVoices
+      : hdVoices.length === 1
+      ? [...hdVoices, ...langPool.filter((v) => v !== hdVoices[0])]
+      : googleVoices.length >= 2
+      ? googleVoices
+      : langPool;
+
+  const female = pool.find(isFemaleVoice);
+  const male = pool.find((v) => v !== female && isMaleVoice(v));
+
+  let voiceA = null;
+  let voiceB = null;
+
+  if (female && male) {
+    voiceA = female;
+    voiceB = male;
+  } else if (pool.length >= 2) {
+    voiceA = pool[0];
+    voiceB = pool[1];
+  } else {
+    voiceA = pool[0] || null;
+    voiceB = voices.find((v) => v !== voiceA) || voiceA;
+  }
+
+  return { voiceA, voiceB };
+}
+
 async function resolveForSite(hostname) {
   const settings = await loadSettings();
   return { ...settings.global, ...(settings.perSite[hostname] || {}) };
@@ -92,6 +170,8 @@ async function resolveForSite(hostname) {
 globalThis.ReadAloudSettings = {
   DEFAULT_GLOBAL,
   STORAGE_KEY,
+  isHdVoice,
+  findDefaultVoices,
   loadSettings,
   saveGlobal,
   saveForSite,

@@ -49,6 +49,10 @@
     if (debugLogging) console.log('%c[Read Aloud Plus]', 'color:#b45309;font-weight:bold', ...args);
   }
 
+  function logError(...args) {
+    if (debugLogging) console.error('%c[Read Aloud Plus Error]', 'color:#ef4444;font-weight:bold', ...args);
+  }
+
   function preview(text, max = 60) {
     const clean = String(text).replace(/\s+/g, ' ').trim();
     return clean.length > max ? `${clean.slice(0, max)}…` : clean;
@@ -735,18 +739,23 @@
     const isEven = segment.sentenceIndex % 2 === 0;
     const uri = isEven ? state.settings?.voiceAURI : state.settings?.voiceBURI;
     const allVoices = speechSynthesis.getVoices();
+    let chosen = null;
     if (uri) {
-      const found = allVoices.find((v) => v.voiceURI === uri);
-      if (found) return found;
+      chosen = allVoices.find((v) => v.voiceURI === uri) || null;
     }
     // If not configured or configured voice was not found in browser:
     // Resolve smart defaults (two HD voices if available)
-    if (typeof ReadAloudSettings !== 'undefined' && ReadAloudSettings.findDefaultVoices) {
+    if (!chosen && typeof ReadAloudSettings !== 'undefined' && ReadAloudSettings.findDefaultVoices) {
       const defaults = ReadAloudSettings.findDefaultVoices(allVoices);
-      const defaultVoice = isEven ? defaults.voiceA : defaults.voiceB;
-      if (defaultVoice) return defaultVoice;
+      chosen = isEven ? defaults.voiceA : defaults.voiceB;
     }
-    return null;
+    const label = isEven ? 'Voice A' : 'Voice B';
+    if (chosen) {
+      log(`Sentence ${segment.sentenceIndex} (${label}): using voice ${chosen.name} (${chosen.lang})`);
+    } else {
+      log(`Sentence ${segment.sentenceIndex} (${label}): using browser default voice`);
+    }
+    return chosen;
   }
 
   // Text-only substitution — the Web Speech API has no phoneme/SSML control, so a
@@ -906,6 +915,7 @@
 
     state.sawBoundary = false;
     utterance.onstart = () => {
+      log(`utterance began speaking segment ${state.index + 1}/${state.segments.length}:`, preview(spokenText));
       // Clear browser text selection only after speech actually begins playing
       clearBrowserSelection();
       if (!state.boundaryWatchdog && !state.sawBoundary) {
@@ -930,6 +940,7 @@
     };
 
     utterance.onend = () => {
+      log(`segment ${state.index + 1}/${state.segments.length} finished speaking (waiting ${segment.pauseMs}ms pause)`);
       state.currentUtterance = null;
       state.currentCharIndex = null;
       stopTimers();
@@ -947,6 +958,7 @@
     };
 
     utterance.onerror = (event) => {
+      logError(`speech synthesis error [${event.error}] on segment ${state.index + 1}/${state.segments.length}:`, preview(spokenText));
       if (event.error === 'interrupted' || event.error === 'canceled') return;
       state.currentUtterance = null;
       state.currentCharIndex = null;
@@ -1155,9 +1167,11 @@
     if (!state.playing || state.paused) return status();
     state.paused = true;
     stopTimers();
+    log(`playback paused at segment ${state.index + 1}/${state.segments.length} (word offset ${state.currentCharIndex ?? 0})`);
     if (state.currentUtterance && state.segments[state.index]) {
       if (state.currentCharIndex != null && state.currentCharIndex > 0) {
         trimSegmentToOffset(state.segments[state.index], state.currentCharIndex);
+        log(`trimmed segment ${state.index + 1} to resume from offset ${state.currentCharIndex} →`, preview(state.segments[state.index].text));
       }
       state.currentUtterance = null;
       state.currentCharIndex = null;
@@ -1173,6 +1187,7 @@
   function resume() {
     if (!state.paused) return status();
     state.paused = false;
+    log(`playback resumed at segment ${state.index + 1}/${state.segments.length} →`, preview(state.segments[state.index]?.text));
     speechSynthesis.resume();
     speechSynthesis.cancel();
     speakCurrent();
@@ -1181,6 +1196,7 @@
   }
 
   function stop() {
+    log('playback stopped and reset');
     state.playing = false;
     state.paused = false;
     state.currentUtterance = null;
@@ -1205,6 +1221,7 @@
     if (state.segments[state.index]) restoreSegment(state.segments[state.index]);
     state.index = Math.max(0, Math.min(state.segments.length - 1, state.index + delta));
     state.paused = false;
+    log(`skipped ${delta > 0 ? '+1' : '-1'} to segment ${state.index + 1} of ${state.segments.length} →`, preview(state.segments[state.index]?.text));
     if (state.playing) speakCurrent();
     else notifyStatus();
     return status();
@@ -1226,6 +1243,7 @@
   }
 
   function handleMessage(message, _sender, sendResponse) {
+    log('message received in tab:', message?.type, 'current state:', { playing: state.playing, paused: state.paused, index: state.index });
     switch (message?.type) {
       case 'play':
         play().then(sendResponse);

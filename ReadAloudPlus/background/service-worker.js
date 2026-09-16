@@ -16,6 +16,10 @@ function log(...args) {
   if (debugLogging) console.log('[Read Aloud Plus SW]', ...args);
 }
 
+function logError(...args) {
+  if (debugLogging) console.error('[Read Aloud Plus SW Error]', ...args);
+}
+
 async function refreshDebugFlag() {
   const { global } = await ReadAloudSettings.loadSettings();
   debugLogging = Boolean(global.debugLogging);
@@ -42,7 +46,16 @@ const MENU_COMMANDS = {
 
 function createMenus() {
   chrome.contextMenus.removeAll(() => {
-    for (const item of MENU_ITEMS) chrome.contextMenus.create(item);
+    if (chrome.runtime.lastError) {
+      // Ignore cleanup error
+    }
+    for (const item of MENU_ITEMS) {
+      chrome.contextMenus.create(item, () => {
+        if (chrome.runtime.lastError) {
+          // Ignore duplicate item error on reload
+        }
+      });
+    }
   });
 }
 
@@ -52,27 +65,42 @@ chrome.runtime.onStartup.addListener(createMenus);
 // The content script is declared in the manifest, but pages already open when the
 // extension was installed or reloaded won't have it yet — inject it on demand.
 async function ensureInjected(tabId, url) {
-  if (!url || !INJECTABLE.test(url)) throw new Error('Read Aloud Plus cannot run on this page.');
-  await chrome.scripting.insertCSS({ target: { tabId }, files: ['content/reader.css'] });
-  await chrome.scripting.executeScript({
-    target: { tabId },
-    files: ['shared/settings.js', 'content/reader.js'],
-  });
+  if (!url || !INJECTABLE.test(url)) {
+    log('cannot inject content script on restricted URL:', url);
+    return false;
+  }
+  try {
+    await chrome.scripting.insertCSS({ target: { tabId }, files: ['content/reader.css'] });
+    await chrome.scripting.executeScript({
+      target: { tabId },
+      files: ['shared/settings.js', 'content/reader.js'],
+    });
+    log('content scripts injected successfully into tab', tabId);
+    return true;
+  } catch (err) {
+    logError('failed to inject content script on tab', tabId, err.message);
+    return false;
+  }
 }
 
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   const command = MENU_COMMANDS[info.menuItemId];
   if (!command || !tab?.id) return;
-  log('menu click', info.menuItemId, '→', command, info.selectionText ? '(with selection)' : '');
+  log('context menu clicked:', info.menuItemId, '→', command, info.selectionText ? '(with selection)' : '');
   try {
     const response = await chrome.tabs.sendMessage(tab.id, { type: command });
-    log('content script responded', response);
+    log('content script responded to menu click:', response);
   } catch (error) {
-    // Content script not present (page predates install) — inject and retry once.
-    // The right-click target was never recorded, so fall back to reading from the top.
     log('content script missing, injecting and retrying:', error.message);
-    await ensureInjected(tab.id, tab.url);
-    await chrome.tabs.sendMessage(tab.id, { type: command === 'playFromHere' ? 'play' : command });
+    const injected = await ensureInjected(tab.id, tab.url);
+    if (injected) {
+      try {
+        const retryResp = await chrome.tabs.sendMessage(tab.id, { type: command === 'playFromHere' ? 'play' : command });
+        log('retry responded:', retryResp);
+      } catch (retryErr) {
+        logError('retry message failed:', retryErr.message);
+      }
+    }
   }
 });
 
@@ -80,14 +108,19 @@ chrome.commands.onCommand.addListener(async (command, tab) => {
   if (command !== 'toggle-read-aloud') return;
   const activeTab = tab?.id ? tab : (await chrome.tabs.query({ active: true, currentWindow: true }))[0];
   if (!activeTab?.id) return;
-  log('keyboard shortcut', command);
+  log('keyboard shortcut triggered:', command, 'on tab:', activeTab.id, activeTab.url);
   try {
     await chrome.tabs.sendMessage(activeTab.id, { type: 'toggle' });
   } catch (error) {
-    // Content script not present (page predates install) — inject and retry once.
-    log('content script missing, injecting and retrying:', error.message);
-    await ensureInjected(activeTab.id, activeTab.url);
-    await chrome.tabs.sendMessage(activeTab.id, { type: 'toggle' });
+    log('content script missing on shortcut, injecting and retrying:', error.message);
+    const injected = await ensureInjected(activeTab.id, activeTab.url);
+    if (injected) {
+      try {
+        await chrome.tabs.sendMessage(activeTab.id, { type: 'toggle' });
+      } catch (retryErr) {
+        logError('retry toggle message failed:', retryErr.message);
+      }
+    }
   }
 });
 
@@ -96,14 +129,24 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   (async () => {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
     if (!tab) throw new Error('No active tab.');
+    log('popup/options command:', message.payload, 'on tab:', tab.id, tab.url);
     let response;
     try {
       response = await chrome.tabs.sendMessage(tab.id, message.payload);
     } catch {
-      await ensureInjected(tab.id, tab.url);
-      response = await chrome.tabs.sendMessage(tab.id, message.payload);
+      const injected = await ensureInjected(tab.id, tab.url);
+      if (injected) {
+        response = await chrome.tabs.sendMessage(tab.id, message.payload);
+      } else {
+        throw new Error('Read Aloud Plus cannot run on this page.');
+      }
     }
     sendResponse({ ok: true, response, url: tab.url });
-  })().catch((error) => sendResponse({ ok: false, error: error.message }));
+  })().catch((error) => {
+    logError('command execution failed:', error.message);
+    sendResponse({ ok: false, error: error.message });
+  });
+  return true;
+});
   return true;
 });

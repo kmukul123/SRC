@@ -1,7 +1,8 @@
 (() => {
-  if (globalThis.ReadAloudSettings && typeof module === 'undefined') return;
+  if ((globalThis.ReadAloudSettings || globalThis.__readAloudSettingsLoaded) && typeof module === 'undefined') return;
+  globalThis.__readAloudSettingsLoaded = true;
 
-  const DEFAULT_GLOBAL = {
+  var DEFAULT_GLOBAL = {
   sentencePauseMs: 1000,
   commaPauseMs: 0,
   rate: 1.4,
@@ -16,7 +17,7 @@
   pronunciations: {},
 };
 
-const STORAGE_KEY = 'readAloudSettings';
+var STORAGE_KEY = 'readAloudSettings';
 
 // storage.local is authoritative — it always works, regardless of account/sync policy.
 // storage.sync is best-effort on top of it (lets settings follow a signed-in profile),

@@ -27,6 +27,7 @@
     playing: false,
     paused: false,
     currentUtterance: null,
+    currentCharIndex: null,
     pauseTimer: null,
     fallbackTimer: null,
     boundaryWatchdog: null,
@@ -696,6 +697,7 @@
         state.fallbackTimer = null;
         return;
       }
+      state.currentCharIndex = words[i];
       highlightWordAt(segment, words[i]);
       i++;
     }, intervalMs);
@@ -881,6 +883,7 @@
 
     const utterance = new SpeechSynthesisUtterance(spokenText);
     state.currentUtterance = utterance;
+    state.currentCharIndex = null;
     utterance.rate = state.settings?.rate ?? 1.4;
     utterance.pitch = state.settings?.pitch ?? 1;
     const voice = pickVoiceFor(segment);
@@ -910,14 +913,17 @@
       clearInterval(state.fallbackTimer);
       state.fallbackTimer = null;
       const origCharIndex = mapIndex(event.charIndex);
+      state.currentCharIndex = origCharIndex;
       highlightWordAt(segment, origCharIndex);
     };
 
     utterance.onend = () => {
       state.currentUtterance = null;
+      state.currentCharIndex = null;
       stopTimers();
-      clearHighlight();
       if (!state.playing || state.paused) return;
+      restoreSegment(segment);
+      clearHighlight();
       state.index++;
       // Inter-sentence / punctuation pause: waits pauseMs before speaking the next segment.
       // If paused during this window, pause() cancels pauseTimer to prevent highlight jumping.
@@ -930,8 +936,12 @@
 
     utterance.onerror = (event) => {
       if (event.error === 'interrupted' || event.error === 'canceled') return;
+      state.currentUtterance = null;
+      state.currentCharIndex = null;
       stopTimers();
       if (!state.playing || state.paused) return;
+      restoreSegment(segment);
+      clearHighlight();
       state.index++;
       if (segment.pauseMs > 0) {
         state.pauseTimer = setTimeout(speakCurrent, segment.pauseMs);
@@ -946,6 +956,7 @@
 
   // Drop the leading part of a segment so speech begins at the word containing `offset`.
   function trimSegmentToOffset(segment, offsetInSegment) {
+    if (!segment || !segment.text) return;
     let start = Math.max(0, Math.min(offsetInSegment, segment.text.length - 1));
     if (/\s/.test(segment.text[start])) {
       while (start < segment.text.length && /\s/.test(segment.text[start])) start++;
@@ -954,9 +965,14 @@
     }
     if (start <= 0 || start >= segment.text.length) return;
 
+    if (!segment.rawText) {
+      segment.rawText = segment.text;
+      segment.rawTargets = segment.targets;
+    }
+
     segment.text = segment.text.slice(start);
     const newTargets = [];
-    for (const t of segment.targets) {
+    for (const t of (segment.targets || [])) {
       if (t.endInSegment <= start) continue;
       const trimStart = Math.max(0, start - t.startInSegment);
       newTargets.push({
@@ -968,6 +984,15 @@
       });
     }
     segment.targets = newTargets;
+  }
+
+  function restoreSegment(segment) {
+    if (segment?.rawText) {
+      segment.text = segment.rawText;
+      segment.targets = segment.rawTargets;
+      delete segment.rawText;
+      delete segment.rawTargets;
+    }
   }
 
   // Segment containing the anchored word, trimmed to start at that word. Returns -1 when
@@ -1105,45 +1130,40 @@
   }
 
   // Pauses playback immediately and cancels all pending timers.
-  // Critical: stopTimers() ensures any pending inter-sentence pauseTimer or fallbackTimer
-  // does not trigger the next sentence or advance highlighting while paused.
+  // Bulletproof pause implementation against Chromium's 15s pause timeout/hang:
+  // In Chromium (Issue 679437), calling speechSynthesis.pause() stalls or silently disconnects
+  // after ~15s, causing subsequent speechSynthesis.resume() to never play audio or fire callbacks.
+  // Instead of leaving the browser in a frozen pause state:
+  // 1. We record our exact word offset (state.currentCharIndex).
+  // 2. We slice the remaining unread text in the segment with trimSegmentToOffset.
+  // 3. We call speechSynthesis.cancel() to release the OS audio device/IPC stream.
+  // Upon resume(), speakCurrent() starts a fresh utterance with the remaining text from the exact
+  // paused word, bypassing the browser pause timeout bug entirely.
   function pause() {
     if (!state.playing || state.paused) return status();
     state.paused = true;
     stopTimers();
-    if (state.currentUtterance && speechSynthesis.speaking) {
-      speechSynthesis.pause();
-    } else {
-      // Paused during inter-sentence pause (speechSynthesis idle) — cancel any residual engine state
-      speechSynthesis.cancel();
+    if (state.currentUtterance && state.segments[state.index]) {
+      if (state.currentCharIndex != null && state.currentCharIndex > 0) {
+        trimSegmentToOffset(state.segments[state.index], state.currentCharIndex);
+      }
+      state.currentUtterance = null;
+      state.currentCharIndex = null;
     }
+    speechSynthesis.cancel();
     notifyStatus();
     return status();
   }
 
   // Resumes playback:
-  // - If paused mid-utterance, resumes the browser's speech synthesis engine.
-  // - If paused during an inter-sentence pause (speechSynthesis is idle), triggers speakCurrent()
-  //   so reading resumes at the next segment without waiting indefinitely.
+  // - Ensures synthesis engine is unpaused and clear of residual state.
+  // - Calls speakCurrent() so speech begins immediately from the current (or trimmed) segment.
   function resume() {
     if (!state.paused) return status();
     state.paused = false;
-    if (state.currentUtterance && speechSynthesis.speaking) {
-      speechSynthesis.resume();
-      setTimeout(() => {
-        if (!state.paused && state.playing && (speechSynthesis.paused || !speechSynthesis.speaking)) {
-          log('speechSynthesis.resume stalled — re-speaking current segment');
-          speechSynthesis.cancel();
-          speakCurrent();
-        }
-      }, 150);
-    } else {
-      // Paused during inter-sentence pause or engine is idle:
-      // Ensure engine is unpaused and fresh before speaking the segment
-      speechSynthesis.resume();
-      speechSynthesis.cancel();
-      speakCurrent();
-    }
+    speechSynthesis.resume();
+    speechSynthesis.cancel();
+    speakCurrent();
     notifyStatus();
     return status();
   }
@@ -1152,9 +1172,11 @@
     state.playing = false;
     state.paused = false;
     state.currentUtterance = null;
+    state.currentCharIndex = null;
     stopTimers();
     speechSynthesis.cancel();
     unwrapAll();
+    if (state.segments[state.index]) restoreSegment(state.segments[state.index]);
     state.segments = [];
     state.index = 0;
     notifyStatus();
@@ -1166,6 +1188,9 @@
     stopTimers();
     clearHighlight();
     speechSynthesis.cancel();
+    state.currentUtterance = null;
+    state.currentCharIndex = null;
+    if (state.segments[state.index]) restoreSegment(state.segments[state.index]);
     state.index = Math.max(0, Math.min(state.segments.length - 1, state.index + delta));
     state.paused = false;
     if (state.playing) speakCurrent();
@@ -1310,6 +1335,7 @@
       anchorFromRange,
       clearBrowserSelection,
       trimSegmentToOffset,
+      restoreSegment,
       indexAtAnchor,
       handleMessage,
       applyPronunciations,

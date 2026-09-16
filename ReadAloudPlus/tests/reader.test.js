@@ -415,6 +415,7 @@ const {
   getTargetsForSpan,
   anchorFromRange,
   trimSegmentToOffset,
+  restoreSegment,
   indexAtAnchor,
   handleMessage,
   applyPronunciations,
@@ -1085,7 +1086,7 @@ test('Suite 4: Mouse selection isolation & jumpOnSelect', async (t) => {
     // 3. User pauses playback
     handleMessage({ type: 'pause' }, null, () => {});
     assert.equal(state.paused, true, 'Reader should be paused');
-    assert.equal(mockSpeechSynthesis.paused, true, 'SpeechSynthesis should be paused');
+    assert.equal(mockSpeechSynthesis.speaking, false, 'SpeechSynthesis should be canceled/idle to avoid Chromium pause hang');
 
     // 4. User selects text in sentence 2 with mouse ("Second sentence")
     const mockRange = new MockRange();
@@ -1107,7 +1108,7 @@ test('Suite 4: Mouse selection isolation & jumpOnSelect', async (t) => {
     assert.equal(state.playing, true, 'Playing flag remains true while paused');
     assert.equal(state.index, 0, 'Index must NOT jump to sentence 2');
     assert.equal(spokenUtterances.length, utterancesBeforePause, 'No new utterances should be spoken while paused');
-    assert.equal(mockSpeechSynthesis.paused, true, 'SpeechSynthesis must remain paused');
+    assert.equal(mockSpeechSynthesis.speaking, false, 'SpeechSynthesis must remain idle/canceled');
 
     // 7. When user hits toggle while a word IS selected, it plays from that selected word!
     let responsePromise = new Promise((resolve) => {
@@ -1242,3 +1243,112 @@ test('Suite 5: Anchor resolution and segment slicing', async (t) => {
     assert.match(state.segments[1].text, /^How are you doing today\?/);
   });
 });
+
+test('Suite 6: Robust pause/resume lifecycle & Chromium pause bug immunity', async (t) => {
+  t.beforeEach(() => {
+    stop();
+    spokenUtterances = [];
+  });
+
+  await t.test('pausing mid-utterance captures word boundary and cancels speech engine', async () => {
+    const p = createEl('P');
+    const textNode = new MockNode(TEXT_NODE, null, 'The quick brown fox jumps over the lazy dog.');
+    p.appendChild(textNode);
+    mockBody.childNodes = [p];
+    p.parentElement = mockBody;
+
+    await play();
+    assert.equal(state.playing, true);
+    assert.equal(state.paused, false);
+    assert.equal(spokenUtterances.length, 1);
+
+    const currentUtt = state.currentUtterance;
+    assert.ok(currentUtt);
+
+    // Fire boundary at word "fox" (charIndex 16)
+    currentUtt.onboundary({ name: 'word', charIndex: 16 });
+    assert.equal(state.currentCharIndex, 16);
+
+    // Pause playback
+    pause();
+    assert.equal(state.paused, true);
+    assert.equal(state.currentUtterance, null);
+    assert.equal(mockSpeechSynthesis.speaking, false, 'Speech synthesis must be canceled on pause to prevent Chrome deadlock');
+    assert.match(state.segments[0].text, /^fox jumps/, 'Segment must be trimmed to paused word');
+
+    // Simulate arbitrary pause delay (e.g. user pauses for a long time)
+    await new Promise((r) => setTimeout(r, 50));
+
+    // Resume playback
+    resume();
+    assert.equal(state.paused, false);
+    assert.equal(state.playing, true);
+    assert.equal(spokenUtterances.length, 2, 'A fresh utterance must be queued upon resume');
+    assert.match(spokenUtterances[1].text, /^fox jumps/, 'Resume utterance must begin with the paused word');
+
+    // When utterance completes, segment text is restored and reader advances
+    spokenUtterances[1].onend();
+    assert.equal(state.segments[0].text, 'The quick brown fox jumps over the lazy dog.', 'Original text restored after segment completes');
+    assert.equal(state.index, 1);
+  });
+
+  await t.test('repeated pause and resume cycles do not hang and continuously advance', async () => {
+    const p = createEl('P');
+    const textNode = new MockNode(TEXT_NODE, null, 'One two three four five six seven eight nine ten.');
+    p.appendChild(textNode);
+    mockBody.childNodes = [p];
+    p.parentElement = mockBody;
+
+    await play();
+    assert.equal(state.playing, true);
+
+    // Cycle 1: Pause at "three" (charIndex 8)
+    state.currentUtterance.onboundary({ name: 'word', charIndex: 8 });
+    pause();
+    assert.match(state.segments[0].text, /^three/);
+    resume();
+    assert.match(spokenUtterances[spokenUtterances.length - 1].text, /^three/);
+
+    // Cycle 2: Pause at "five" (offset in trimmed segment "three four five six...")
+    const offsetFive = state.segments[0].text.indexOf('five');
+    state.currentUtterance.onboundary({ name: 'word', charIndex: offsetFive });
+    pause();
+    assert.match(state.segments[0].text, /^five/);
+    resume();
+    assert.match(spokenUtterances[spokenUtterances.length - 1].text, /^five/);
+
+    // Cycle 3: Pause at "eight"
+    const offsetEight = state.segments[0].text.indexOf('eight');
+    state.currentUtterance.onboundary({ name: 'word', charIndex: offsetEight });
+    pause();
+    assert.match(state.segments[0].text, /^eight/);
+    resume();
+    assert.match(spokenUtterances[spokenUtterances.length - 1].text, /^eight/);
+
+    // Complete playback
+    spokenUtterances[spokenUtterances.length - 1].onend();
+    assert.equal(state.segments[0].text, 'One two three four five six seven eight nine ten.');
+    assert.equal(state.index, 1);
+  });
+
+  await t.test('skipping while paused restores original segment text', async () => {
+    const p1 = createEl('P');
+    p1.appendChild(new MockNode(TEXT_NODE, null, 'Sentence number one.'));
+    const p2 = createEl('P');
+    p2.appendChild(new MockNode(TEXT_NODE, null, 'Sentence number two.'));
+    mockBody.childNodes = [p1, p2];
+    p1.parentElement = mockBody;
+    p2.parentElement = mockBody;
+
+    await play();
+    state.currentUtterance.onboundary({ name: 'word', charIndex: 9 }); // "number"
+    pause();
+    assert.match(state.segments[0].text, /^number/);
+
+    // Skip to next sentence
+    skip(1);
+    assert.equal(state.index, 1);
+    assert.equal(state.segments[0].text, 'Sentence number one.', 'Segment 0 text must be fully restored');
+  });
+});
+

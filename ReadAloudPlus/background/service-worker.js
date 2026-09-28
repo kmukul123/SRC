@@ -34,13 +34,11 @@ chrome.storage.onChanged.addListener((changes) => {
 const MENU_ITEMS = [
   // `page` alone disappears as soon as text is selected, so list every context explicitly.
   { id: 'rap-read-here', title: 'Read aloud from here', contexts: ['page', 'frame', 'image', 'link', 'selection'] },
-  { id: 'rap-read-selection', title: 'Read selection aloud', contexts: ['selection'] },
   { id: 'rap-stop', title: 'Stop reading aloud', contexts: ['page', 'frame', 'selection'] },
 ];
 
 const MENU_COMMANDS = {
   'rap-read-here': 'playFromHere',
-  'rap-read-selection': 'playSelection',
   'rap-stop': 'stop',
 };
 
@@ -87,15 +85,16 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   const command = MENU_COMMANDS[info.menuItemId];
   if (!command || !tab?.id) return;
   log('context menu clicked:', info.menuItemId, '→', command, info.selectionText ? '(with selection)' : '');
+  const payload = { type: command, selectionText: info.selectionText };
   try {
-    const response = await chrome.tabs.sendMessage(tab.id, { type: command });
+    const response = await chrome.tabs.sendMessage(tab.id, payload);
     log('content script responded to menu click:', response);
   } catch (error) {
     log('content script missing, injecting and retrying:', error.message);
     const injected = await ensureInjected(tab.id, tab.url);
     if (injected) {
       try {
-        const retryResp = await chrome.tabs.sendMessage(tab.id, { type: command === 'playFromHere' ? 'play' : command });
+        const retryResp = await chrome.tabs.sendMessage(tab.id, payload);
         log('retry responded:', retryResp);
       } catch (retryErr) {
         logError('retry message failed:', retryErr.message);
@@ -146,7 +145,5 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     logError('command execution failed:', error.message);
     sendResponse({ ok: false, error: error.message });
   });
-  return true;
-});
   return true;
 });

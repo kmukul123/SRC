@@ -960,6 +960,71 @@ test('Suite 3: Keyboard shortcut toggle command state machine', async (t) => {
     assert.ok(spokenUtterances.length > 0);
     assert.match(spokenUtterances[0].text, /^First sentence/);
   });
+
+  await t.test('playFromHere starts reading from anchored word', async () => {
+    state.playing = false;
+    state.paused = false;
+
+    const p = createEl('P');
+    const textNode = new MockNode(TEXT_NODE, null, 'Introductory remarks. Here is the target paragraph.');
+    p.appendChild(textNode);
+    mockBody.childNodes = [p];
+    p.parentElement = mockBody;
+
+    const targetOffset = textNode.nodeValue.indexOf('Here is the target');
+    state.lastContextAnchor = {
+      element: p,
+      offset: targetOffset,
+    };
+    state.lastContextTarget = p;
+
+    let responsePromise = new Promise((resolve) => {
+      handleMessage({ type: 'playFromHere' }, null, resolve);
+    });
+
+    await responsePromise;
+    assert.equal(state.playing, true);
+    assert.match(spokenUtterances[spokenUtterances.length - 1].text, /^Here is the target/);
+  });
+
+  await t.test('playFromHere falls back to active selection when lastContextAnchor is null', async () => {
+    state.playing = false;
+    state.paused = false;
+    state.lastContextAnchor = null;
+    state.lastContextTarget = null;
+
+    const p = createEl('P');
+    const textNode = new MockNode(TEXT_NODE, null, 'First introductory paragraph. Selected passage to read from.');
+    p.appendChild(textNode);
+    mockBody.childNodes = [p];
+    p.parentElement = mockBody;
+
+    const wordOffset = textNode.nodeValue.indexOf('Selected passage');
+    const mockRange = new MockRange();
+    mockRange.setStart(textNode, wordOffset);
+    mockRange.setEnd(textNode, wordOffset + 16);
+    currentMockSelection = {
+      rangeCount: 1,
+      isCollapsed: false,
+      getRangeAt: () => mockRange,
+      toString: () => 'Selected passage',
+    };
+
+    let responsePromise = new Promise((resolve) => {
+      handleMessage({ type: 'playFromHere' }, null, resolve);
+    });
+
+    await responsePromise;
+    assert.equal(state.playing, true);
+    assert.match(spokenUtterances[spokenUtterances.length - 1].text, /^Selected passage/);
+  });
+
+  await t.test('playSelection message is rejected after removal', () => {
+    let responded = false;
+    const handled = handleMessage({ type: 'playSelection' }, null, () => { responded = true; });
+    assert.equal(handled, false);
+    assert.equal(responded, false);
+  });
 });
 
 test('Suite 4: Mouse selection isolation & jumpOnSelect', async (t) => {
@@ -1401,5 +1466,89 @@ test('Suite 7: Default HD voice selection & pairing', async (t) => {
     }
   });
 });
+
+// ---------------------------------------------------------------------------
+// Suite 8: Speech synthesis error recovery & non-blocking execution
+// ---------------------------------------------------------------------------
+test('Suite 8: Speech synthesis error recovery & non-blocking execution', async (t) => {
+  await t.test('recovers and advances to next segment when utterance triggers interrupted error while playing', async () => {
+    const p = new MockNode(ELEMENT_NODE, 'P');
+    p.appendChild(new MockNode(TEXT_NODE, null, 'First sentence. Second sentence.'));
+    mockBody.childNodes = [p];
+    p.parentElement = mockBody;
+
+    await play();
+    assert.equal(state.playing, true);
+    assert.ok(state.currentUtterance, 'Utterance should be created');
+    assert.equal(state.index, 0);
+
+    // Simulate unexpected browser interruption mid-speech
+    state.currentUtterance.onerror({ error: 'interrupted' });
+
+    assert.equal(state.currentUtterance, null, 'Current utterance should be cleared');
+    assert.equal(state.index, 1, 'Index should have advanced to next segment instead of freezing');
+    stop();
+  });
+
+  await t.test('does not advance when error occurs while intentionally paused or stopped', async () => {
+    const p = new MockNode(ELEMENT_NODE, 'P');
+    p.appendChild(new MockNode(TEXT_NODE, null, 'First sentence.'));
+    mockBody.childNodes = [p];
+    p.parentElement = mockBody;
+
+    await play();
+    const utt = state.currentUtterance;
+    stop(); // User stops playback deliberately
+
+    if (utt && utt.onerror) {
+      utt.onerror({ error: 'interrupted' });
+    }
+
+    assert.equal(state.playing, false, 'Should remain stopped');
+    assert.equal(state.index, 0, 'Index should not advance when stopped');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Suite 9: Codebase-wide JavaScript syntax & Manifest integrity
+// ---------------------------------------------------------------------------
+test('Suite 9: Codebase-wide JavaScript syntax & Manifest integrity', async (t) => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const vm = require('node:vm');
+
+  const rootDir = path.resolve(__dirname, '..');
+  const jsFiles = [
+    'background/service-worker.js',
+    'content/reader.js',
+    'popup/popup.js',
+    'options/options.js',
+    'shared/settings.js',
+  ];
+
+  for (const relPath of jsFiles) {
+    await t.test(`syntax check: ${relPath}`, () => {
+      const fullPath = path.join(rootDir, relPath);
+      assert.ok(fs.existsSync(fullPath), `File must exist: ${relPath}`);
+      const code = fs.readFileSync(fullPath, 'utf8');
+      assert.doesNotThrow(() => {
+        new vm.Script(code, { filename: relPath });
+      }, `Syntax error found in ${relPath}`);
+    });
+  }
+
+  await t.test('manifest.json references valid files', () => {
+    const manifestPath = path.join(rootDir, 'manifest.json');
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    assert.ok(manifest.name, 'Manifest must have a name');
+    assert.ok(manifest.version, 'Manifest must have a version');
+
+    // Check service worker file exists
+    if (manifest.background?.service_worker) {
+      assert.ok(fs.existsSync(path.join(rootDir, manifest.background.service_worker)));
+    }
+  });
+});
+
 
 

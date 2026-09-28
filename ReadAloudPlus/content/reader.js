@@ -958,19 +958,28 @@
     };
 
     utterance.onerror = (event) => {
+      // If user intentionally stopped or paused, speech was cancelled deliberately.
+      if (!state.playing || state.paused) {
+        state.currentUtterance = null;
+        state.currentCharIndex = null;
+        stopTimers();
+        clearHighlight();
+        return;
+      }
+
       logError(`speech synthesis error [${event.error}] on segment ${state.index + 1}/${state.segments.length}:`, preview(spokenText));
-      if (event.error === 'interrupted' || event.error === 'canceled') return;
       state.currentUtterance = null;
       state.currentCharIndex = null;
       stopTimers();
-      if (!state.playing || state.paused) return;
       restoreSegment(segment);
       clearHighlight();
       state.index++;
-      if (segment.pauseMs > 0) {
-        state.pauseTimer = setTimeout(speakCurrent, segment.pauseMs);
-      } else {
-        speakCurrent();
+      if (state.playing && !state.paused) {
+        if (segment.pauseMs > 0) {
+          state.pauseTimer = setTimeout(speakCurrent, segment.pauseMs);
+        } else {
+          speakCurrent();
+        }
       }
     };
 
@@ -1083,11 +1092,19 @@
   }
 
   async function play(options = {}) {
-    const anchor = options.anchor || (options.fromHere ? state.lastContextAnchor : null);
-    const startFrom = options.fromHere ? state.lastContextTarget : null;
-    const range = options.selection ? state.lastContextRange : null;
+    let anchor = options.anchor || (options.fromHere ? state.lastContextAnchor : null);
+    let startFrom = options.fromHere ? state.lastContextTarget : null;
 
-    if (!options.fromHere && !options.selection && !options.anchor && state.paused) {
+    // If playFromHere was triggered without a captured context anchor (e.g. content script reloaded/injected
+    // on demand), check if there is an active selection in the window to use as anchor
+    if (options.fromHere && !anchor && !startFrom) {
+      const selection = typeof window !== 'undefined' && window.getSelection ? window.getSelection() : null;
+      if (selection && selection.rangeCount && !selection.isCollapsed && selection.toString().trim()) {
+        anchor = anchorFromRange(selection.getRangeAt(0));
+      }
+    }
+
+    if (!options.fromHere && !options.anchor && state.paused) {
       resume();
       return status();
     }
@@ -1095,8 +1112,8 @@
     state.settings = await ReadAloudSettings.resolveForSite(location.hostname);
     debugLogging = Boolean(state.settings.debugLogging);
     await ensureVoicesLoaded();
-    log('play', { fromHere: Boolean(options.fromHere), selection: Boolean(options.selection), anchor: Boolean(anchor) });
-    state.segments = buildSegments(state.settings, range, anchor?.element || startFrom);
+    log('play', { fromHere: Boolean(options.fromHere), anchor: Boolean(anchor) });
+    state.segments = buildSegments(state.settings, null, anchor?.element || startFrom);
 
     // Prefer the exact clicked/selected word; fall back to the clicked element's first segment.
     let index = anchor ? indexAtAnchor(anchor) : -1;
@@ -1250,9 +1267,6 @@
         return true;
       case 'playFromHere':
         play({ fromHere: true }).then(sendResponse);
-        return true;
-      case 'playSelection':
-        play({ selection: true }).then(sendResponse);
         return true;
       case 'pause':
         sendResponse(pause());

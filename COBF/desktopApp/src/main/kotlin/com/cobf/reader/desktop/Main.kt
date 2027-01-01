@@ -176,6 +176,7 @@ internal fun CobfReaderApp(
     val cache = remember { if (initialDemoMode) null else DesktopCacheProvider.open() }
     val credentialStore = remember { WindowsDpapiCredentialStore() }
     var syncFolderPath by remember { mutableStateOf(cache?.getMeta("sync_folder_path").orEmpty()) }
+    var offlineMode by remember { mutableStateOf(cache?.getMeta("offline_mode") == "true") }
     var commaPauseMs by remember {
         mutableIntStateOf(cache?.getMeta("tts_comma_pause_ms")?.toIntOrNull() ?: 250)
     }
@@ -320,6 +321,14 @@ internal fun CobfReaderApp(
             AppTab.ALL_ACTIVITY -> CobfClient.ALL_ACTIVITY_URL
             else -> return
         }
+        val streamKey = if (tab == AppTab.MEMBERS_STREAM) "followed_members" else "all"
+        if (offlineMode) {
+            val cached = cache?.getActivityItems(streamKey).orEmpty()
+            streamItems = cached
+            statusMessage = "Offline mode — showing ${cached.size} cached items (no network/sync)"
+            logger.i("Offline", "Loaded ${cached.size} cached items ($streamKey)")
+            return
+        }
         scope.launch {
             isLoading = true
             statusMessage = null
@@ -327,12 +336,10 @@ internal fun CobfReaderApp(
                 val page = client.fetchStream(url)
                 streamItems = page.items
                 csrfKey = page.csrfKey
-                val streamKey = if (tab == AppTab.MEMBERS_STREAM) "followed_members" else "all"
                 cache?.saveActivityItems(streamKey, page.items)
                 statusMessage = "Loaded ${page.items.size} items"
                 logger.i("Net", "Loaded and cached ${page.items.size} items ($streamKey)")
             }.onFailure { err ->
-                val streamKey = if (tab == AppTab.MEMBERS_STREAM) "followed_members" else "all"
                 val cached = cache?.getActivityItems(streamKey).orEmpty()
                 if (cached.isNotEmpty()) {
                     streamItems = cached
@@ -376,9 +383,9 @@ internal fun CobfReaderApp(
         }
     }
 
-    // Background 15-minute auto-poll while logged in on Windows (skipped in demo mode).
-    LaunchedEffect(loggedIn, demoMode, cookieHeader) {
-        if (!loggedIn || demoMode || cookieHeader.isBlank()) return@LaunchedEffect
+    // Background 15-minute auto-poll while logged in on Windows (skipped in demo/offline mode).
+    LaunchedEffect(loggedIn, demoMode, offlineMode, cookieHeader) {
+        if (!loggedIn || demoMode || offlineMode || cookieHeader.isBlank()) return@LaunchedEffect
         while (true) {
             kotlinx.coroutines.delay(15L * 60L * 1000L)
             logger.d("Poll", "Running 15-minute background refresh")
@@ -391,6 +398,13 @@ internal fun CobfReaderApp(
         selectedItem = item
         if (demoMode) {
             openTopic = sampleTopic(item)
+            return
+        }
+        if (offlineMode) {
+            val cached = cache?.getTopicPage(item.topicId, 1)
+            openTopic = cached
+            statusMessage = if (cached != null) "Offline mode — showing cached thread" else "Thread not cached offline"
+            logger.i("Offline", "Open topic ${item.topicId} cached=${cached != null}")
             return
         }
         scope.launch {
@@ -791,6 +805,27 @@ internal fun CobfReaderApp(
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 Text("Local cache & Sync", fontWeight = FontWeight.SemiBold)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text("Offline mode", fontWeight = FontWeight.Medium)
+                                        Text(
+                                            "No network requests or sync; read local cache only.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                        )
+                                    }
+                                    Switch(
+                                        checked = offlineMode,
+                                        onCheckedChange = { on ->
+                                            offlineMode = on
+                                            cache?.setMeta("offline_mode", on.toString())
+                                            logger.i("Offline", if (on) "Offline mode enabled (sync & polling paused)" else "Offline mode disabled")
+                                        },
+                                    )
+                                }
                                 Text(
                                     "Synced state (cobf_state.json) is separate from offline cache (cobf_cache.db).",
                                     style = MaterialTheme.typography.bodySmall,
@@ -803,10 +838,12 @@ internal fun CobfReaderApp(
                                     },
                                     label = { Text("Shared sync folder path") },
                                     singleLine = true,
+                                    enabled = !offlineMode,
                                     modifier = Modifier.fillMaxWidth(),
                                 )
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Button(
+                                        enabled = !offlineMode,
                                         onClick = {
                                             val path = syncFolderPath.trim()
                                             if (path.isBlank()) {

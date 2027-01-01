@@ -263,6 +263,25 @@ private fun CobfAndroidApp(activity: MainActivity) {
         }
     }
 
+    suspend fun fetchInitialWithExtraPage(url: String): Pair<List<ActivityItem>, String?> {
+        val first = client.fetchStream(url)
+        val key = first.csrfKey
+        val oldest = first.oldestTimestamp
+        if (key == null || oldest == null || !first.hasMore) {
+            return first.items to key
+        }
+        val second = runCatching {
+            client.loadMoreActivity(streamUrl = url, beforeTimestamp = oldest, csrfKey = key)
+        }.getOrNull()
+        val combined = if (second != null) {
+            val seen = first.items.map { it.commentId }.toSet()
+            first.items + second.items.filterNot { it.commentId in seen }
+        } else {
+            first.items
+        }
+        return combined to key
+    }
+
     fun loadStream(tab: MobileTab) {
         if (demoMode) return
         val url = when (tab) {
@@ -273,14 +292,43 @@ private fun CobfAndroidApp(activity: MainActivity) {
         scope.launch {
             isLoading = true
             runCatching {
-                val page = client.fetchStream(url)
-                streamItems = page.items
-                csrfKey = page.csrfKey
-                statusMessage = "Loaded ${page.items.size} items"
-                logger.i("Net", "Loaded ${page.items.size} items from ${tab.label}")
+                val (items, key) = fetchInitialWithExtraPage(url)
+                streamItems = items
+                csrfKey = key
+                statusMessage = "Loaded ${items.size} items"
+                logger.i("Net", "Loaded ${items.size} items from ${tab.label}")
             }.onFailure { err ->
                 statusMessage = "Load failed: ${err.message}"
                 logger.e("Net", "Failed to load ${tab.label}", err)
+            }
+            isLoading = false
+        }
+    }
+
+    fun loadMore() {
+        if (demoMode) return
+        val oldest = streamItems.minOfOrNull { it.timestampUnix } ?: return
+        val key = csrfKey ?: run {
+            statusMessage = "Missing csrfKey — tap Refresh first"
+            return
+        }
+        val url = if (activeTab == MobileTab.FOLLOWING) {
+            CobfClient.MEMBERS_I_FOLLOW_URL
+        } else {
+            CobfClient.ALL_ACTIVITY_URL
+        }
+        scope.launch {
+            isLoading = true
+            runCatching {
+                val page = client.loadMoreActivity(streamUrl = url, beforeTimestamp = oldest, csrfKey = key)
+                val existing = streamItems.map { it.commentId }.toSet()
+                val added = page.items.filterNot { it.commentId in existing }
+                streamItems = streamItems + added
+                statusMessage = "Loaded ${added.size} older items (${streamItems.size} total)"
+                logger.i("Net", "Appended ${added.size} older items from ${activeTab.label}")
+            }.onFailure { err ->
+                statusMessage = "Load more failed: ${err.message}"
+                logger.e("Net", "Load more failed", err)
             }
             isLoading = false
         }
@@ -309,11 +357,11 @@ private fun CobfAndroidApp(activity: MainActivity) {
         scope.launch {
             isLoading = true
             runCatching {
-                val stream = client.fetchStream(CobfClient.MEMBERS_I_FOLLOW_URL)
-                streamItems = stream.items
-                csrfKey = stream.csrfKey
+                val (items, key) = fetchInitialWithExtraPage(CobfClient.MEMBERS_I_FOLLOW_URL)
+                streamItems = items
+                csrfKey = key
                 followedMembers = client.fetchFollowedMembers()
-                statusMessage = "Loaded ${stream.items.size} items · ${followedMembers.size} followed members"
+                statusMessage = "Loaded ${items.size} items · ${followedMembers.size} followed members"
             }.onFailure { err ->
                 logger.e("Net", "Post-login load failed", err)
                 statusMessage = "Post-login load failed: ${err.message}"
@@ -728,6 +776,15 @@ private fun CobfAndroidApp(activity: MainActivity) {
                                         Text(item.snippet, style = MaterialTheme.typography.bodySmall, maxLines = 2)
                                     }
                                 }
+                            }
+                        }
+                        item {
+                            OutlinedButton(
+                                onClick = { loadMore() },
+                                enabled = !isLoading && streamItems.isNotEmpty(),
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                            ) {
+                                Text(if (isLoading) "Loading..." else "Load more activity")
                             }
                         }
                     }

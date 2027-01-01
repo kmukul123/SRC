@@ -279,6 +279,7 @@ private fun CobfAndroidApp(activity: MainActivity) {
         mutableStateOf(cache.getMeta("tts_voice_name"))
     }
     var showVoicePicker by remember { mutableStateOf(false) }
+    var showIgnoredThreads by remember { mutableStateOf(false) }
     var pendingIgnoreItem by remember { mutableStateOf<ActivityItem?>(null) }
 
     LaunchedEffect(selectedVoiceName) {
@@ -669,6 +670,76 @@ private fun CobfAndroidApp(activity: MainActivity) {
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Text("Open Demo Mode")
+                        }
+                    }
+                }
+            }
+        }
+        return
+    }
+
+    // Full-screen Ignored Threads manager (opened from Settings)
+    if (showIgnoredThreads) {
+        val ignoredList = syncState.ignoredThreads.values
+            .filterNot { it.isDeleted }
+            .sortedByDescending { it.updatedAt }
+        Scaffold(
+            modifier = Modifier.fillMaxSize().safeDrawingPadding(),
+            topBar = {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(onClick = { showIgnoredThreads = false }) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                    Text("Ignored Threads (${ignoredList.size})", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                }
+            },
+        ) { padding ->
+            LazyColumn(
+                modifier = Modifier.fillMaxSize().padding(padding).padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (ignoredList.isEmpty()) {
+                    item {
+                        Text(
+                            "No ignored threads.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                } else {
+                    items(ignoredList, key = { it.topicId }) { entry ->
+                        Card(modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    entry.title.ifBlank { "Topic ${entry.topicId}" },
+                                    modifier = Modifier.weight(1f),
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                TextButton(onClick = {
+                                    persist(
+                                        syncState.copy(
+                                            ignoredThreads = syncState.ignoredThreads + (
+                                                entry.topicId to entry.copy(
+                                                    isDeleted = true,
+                                                    updatedAt = System.currentTimeMillis(),
+                                                )
+                                                ),
+                                        ),
+                                    )
+                                    logger.i("Ignore", "Unignored topic ${entry.topicId}")
+                                }) {
+                                    Text("Unignore")
+                                }
+                            }
                         }
                     }
                 }
@@ -1494,6 +1565,25 @@ private fun CobfAndroidApp(activity: MainActivity) {
                                 }
                                 OutlinedButton(onClick = { showVoicePicker = true }) {
                                     Text("Choose")
+                                }
+                            }
+                        }
+                        val ignoredCount = syncState.ignoredThreads.values.count { !it.isDeleted }
+                        Card(modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("Ignored threads", fontWeight = FontWeight.SemiBold)
+                                    Text(
+                                        "$ignoredCount hidden thread(s)",
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                }
+                                OutlinedButton(onClick = { showIgnoredThreads = true }) {
+                                    Text("Manage")
                                 }
                             }
                         }

@@ -43,12 +43,50 @@ class CobfPollWorker(
                 httpClient = httpClient,
                 cookieHeaderProvider = { session.cookieHeader },
             )
-            val page = client.fetchStream(CobfClient.MEMBERS_I_FOLLOW_URL)
-            cache.saveActivityItems("followed_members", page.items)
+            // Catch-up loop: keep paging until we hit an already-cached commentId (max 5 pages = 125 items).
+            val cachedIds = cache.getActivityItems("followed_members", limit = 500L)
+                .map { it.commentId }
+                .toSet()
+            val first = client.fetchStream(CobfClient.MEMBERS_I_FOLLOW_URL)
+            val seenInPoll = linkedMapOf<String, com.cobf.reader.model.ActivityItem>()
+            first.items.forEach { seenInPoll[it.commentId] = it }
+
+            var hitCached = cachedIds.isNotEmpty() && first.items.any { it.commentId in cachedIds }
+            var oldest = first.oldestTimestamp
+            val csrfKey = first.csrfKey
+            var pagesFetched = 1
+
+            while (!hitCached && csrfKey != null && oldest != null && first.hasMore && pagesFetched < MAX_CATCHUP_PAGES) {
+                kotlinx.coroutines.delay(200L)
+                val next = runCatching {
+                    client.loadMoreActivity(
+                        streamUrl = CobfClient.MEMBERS_I_FOLLOW_URL,
+                        beforeTimestamp = oldest!!,
+                        csrfKey = csrfKey,
+                    )
+                }.getOrNull() ?: break
+                if (next.items.isEmpty()) break
+                var addedAny = false
+                for (item in next.items) {
+                    if (seenInPoll.putIfAbsent(item.commentId, item) == null) {
+                        addedAny = true
+                    }
+                }
+                pagesFetched++
+                if (cachedIds.isNotEmpty() && next.items.any { it.commentId in cachedIds }) {
+                    hitCached = true
+                }
+                oldest = next.oldestTimestamp
+                if (!addedAny || !next.hasMore) break
+            }
+
+            val allFetched = seenInPoll.values.toList()
+            // Deduplicated by PRIMARY KEY (stream_key, comment_id) via INSERT OR REPLACE.
+            cache.saveActivityItems("followed_members", allFetched)
 
             val alreadyNotified = cache.getNotifiedCommentIds()
             val toNotify = FeedFilter.itemsToNotify(
-                items = page.items,
+                items = allFetched,
                 state = state,
                 alreadyNotifiedCommentIds = alreadyNotified,
             )
@@ -92,6 +130,7 @@ class CobfPollWorker(
     companion object {
         const val CHANNEL_ID = "cobf_followed_activity"
         private const val WORK_NAME = "cobf_poll_followed_members"
+        private const val MAX_CATCHUP_PAGES = 5
 
         fun schedule(context: Context, intervalMinutes: Long = 30L) {
             val req = PeriodicWorkRequestBuilder<CobfPollWorker>(

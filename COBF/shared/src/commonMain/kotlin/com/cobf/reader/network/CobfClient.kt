@@ -203,6 +203,23 @@ class CobfClient(
         }
     }
 
+    /**
+     * Searches COBF (`/forum/search/?q=<query>&quick=1`) and parses matching items.
+     */
+    suspend fun search(query: String): StreamPage {
+        val response = httpClient.get("${BASE_FORUM_URL}search/") {
+            url {
+                parameters.append("q", query.trim())
+                parameters.append("quick", "1")
+            }
+            applySessionHeaders(referer = BASE_FORUM_URL)
+        }
+        check(response.status.isSuccess()) {
+            "Search failed: HTTP ${response.status.value}"
+        }
+        return streamParser.parseFullPage(response.bodyAsText())
+    }
+
     companion object {
         const val BASE_FORUM_URL = "https://thecobf.com/forum/"
         const val ALL_ACTIVITY_URL = "https://thecobf.com/forum/discover/"

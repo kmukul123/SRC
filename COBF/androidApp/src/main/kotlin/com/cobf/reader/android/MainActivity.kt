@@ -49,6 +49,7 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
@@ -114,6 +115,7 @@ import com.cobf.reader.logging.LogLevel
 import com.cobf.reader.model.ActivityItem
 import com.cobf.reader.model.FollowNotifyPref
 import com.cobf.reader.model.FollowedMember
+import com.cobf.reader.model.FollowedTopic
 import com.cobf.reader.model.IgnoredThreadPref
 import com.cobf.reader.model.LocalSyncState
 import com.cobf.reader.model.ReadWatermark
@@ -261,6 +263,16 @@ private fun CobfAndroidApp(activity: MainActivity) {
             }.getOrNull().orEmpty(),
         )
     }
+    var followedTopics by remember {
+        mutableStateOf(
+            runCatching {
+                cache.getMeta("followed_topics_json")?.let {
+                    jsonCodec.decodeFromString<List<FollowedTopic>>(it)
+                }
+            }.getOrNull().orEmpty(),
+        )
+    }
+    var showTopicsTab by remember { mutableStateOf(false) }
     var csrfKey by remember { mutableStateOf<String?>(null) }
     var openTopic by remember { mutableStateOf<TopicPage?>(null) }
     var openTopicUrl by remember { mutableStateOf<String?>(null) }
@@ -283,6 +295,10 @@ private fun CobfAndroidApp(activity: MainActivity) {
     }
     var showVoicePicker by remember { mutableStateOf(false) }
     var showIgnoredThreads by remember { mutableStateOf(false) }
+    var showSearch by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
+    var serverSearchResults by remember { mutableStateOf<List<ActivityItem>>(emptyList()) }
+    var isSearchingServer by remember { mutableStateOf(false) }
     var pendingIgnoreItem by remember { mutableStateOf<ActivityItem?>(null) }
 
     LaunchedEffect(selectedVoiceName) {
@@ -337,15 +353,27 @@ private fun CobfAndroidApp(activity: MainActivity) {
         }
     }
 
+    fun saveFollowedTopics(list: List<FollowedTopic>) {
+        followedTopics = list
+        runCatching {
+            cache.setMeta(
+                "followed_topics_json",
+                jsonCodec.encodeToString(kotlinx.serialization.builtins.ListSerializer(FollowedTopic.serializer()), list),
+            )
+        }
+    }
+
     fun loadFollowedMembers() {
         if (demoMode) return
         scope.launch {
             isLoading = true
             runCatching {
                 val list = client.fetchFollowedMembers()
+                val topics = runCatching { client.fetchFollowedTopics() }.getOrDefault(followedTopics)
                 saveMembers(list)
-                statusMessage = "Loaded ${list.size} followed members"
-                logger.i("Net", "Loaded and cached ${list.size} followed members")
+                saveFollowedTopics(topics)
+                statusMessage = "Loaded ${list.size} members · ${topics.size} topics"
+                logger.i("Net", "Loaded and cached ${list.size} followed members, ${topics.size} topics")
             }.onFailure { err ->
                 statusMessage = "Members load failed: ${err.message}"
                 logger.e("Net", "Failed to load followed members", err)
@@ -673,6 +701,126 @@ private fun CobfAndroidApp(activity: MainActivity) {
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Text("Open Demo Mode")
+                        }
+                    }
+                }
+            }
+        }
+        return
+    }
+
+    // Full-screen Search (instant local cache search + optional server search)
+    if (showSearch) {
+        val q = searchQuery.trim()
+        val cachedMatches = remember(q, streamItems) {
+            if (q.isBlank()) emptyList()
+            else {
+                val needle = q.lowercase()
+                val pool = (cache.getActivityItems("followed_members", 500L) + cache.getActivityItems("all", 500L))
+                    .distinctBy { it.commentId }
+                FeedFilter.groupByTopic(
+                    pool.filter {
+                        it.title.lowercase().contains(needle) ||
+                            it.snippet.lowercase().contains(needle) ||
+                            it.authorName.lowercase().contains(needle) ||
+                            (it.forumName?.lowercase()?.contains(needle) == true) ||
+                            it.tags.any { t -> t.lowercase().contains(needle) }
+                    },
+                )
+            }
+        }
+        val combinedResults = remember(cachedMatches, serverSearchResults) {
+            FeedFilter.groupByTopic(cachedMatches + serverSearchResults)
+        }
+        Scaffold(
+            modifier = Modifier.fillMaxSize().safeDrawingPadding(),
+            topBar = {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(onClick = { showSearch = false }) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                    Text("Search", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                }
+            },
+        ) { padding ->
+            Column(
+                modifier = Modifier.fillMaxSize().padding(padding).padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                androidx.compose.material3.OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    label = { Text("Search topics, posts, authors (e.g. insider)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Button(
+                        enabled = q.isNotBlank() && !isSearchingServer && !demoMode,
+                        onClick = {
+                            scope.launch {
+                                isSearchingServer = true
+                                runCatching {
+                                    val page = client.search(q)
+                                    serverSearchResults = page.items
+                                    logger.i("Search", "Server search '$q' returned ${page.items.size} items")
+                                }.onFailure { err ->
+                                    logger.e("Search", "Server search failed for '$q'", err)
+                                }
+                                isSearchingServer = false
+                            }
+                        },
+                    ) {
+                        Text(if (isSearchingServer) "Searching..." else "Search COBF")
+                    }
+                    Text(
+                        "${combinedResults.size} topic(s)",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(combinedResults, key = { it.commentId }) { item ->
+                        Card(
+                            modifier = Modifier.fillMaxWidth().clickable {
+                                showSearch = false
+                                openTopicUrl = item.url
+                                val cachedTopic = cache.getLatestCachedTopicPage(item.topicId)
+                                if (cachedTopic != null && cachedTopic.posts.isNotEmpty()) {
+                                    openTopic = cachedTopic
+                                }
+                                if (!demoMode) {
+                                    scope.launch {
+                                        runCatching {
+                                            val fresh = client.fetchTopicPage(item.url)
+                                            openTopic = fresh
+                                            cache.saveTopicPage(fresh, System.currentTimeMillis())
+                                        }.onFailure { err ->
+                                            logger.e("Net", "Failed to open search result", err)
+                                        }
+                                    }
+                                }
+                            },
+                        ) {
+                            Column(Modifier.padding(12.dp)) {
+                                Text(item.title, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                val ts = formatIsoLocal(item.timestampIso)
+                                Text(
+                                    buildString {
+                                        append(item.authorName)
+                                        if (!item.forumName.isNullOrBlank()) append(" · ${item.forumName}")
+                                        if (ts != null) append(" · $ts")
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                )
+                                if (item.snippet.isNotBlank()) {
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(item.snippet, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
                         }
                     }
                 }
@@ -1284,6 +1432,9 @@ private fun CobfAndroidApp(activity: MainActivity) {
                 Text(activeTab.label, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (isLoading) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                    IconButton(onClick = { showSearch = true }) {
+                        Icon(Icons.Default.Search, contentDescription = "Search")
+                    }
                     IconButton(onClick = { loadStream(activeTab) }) {
                         Icon(Icons.Default.Refresh, contentDescription = "Refresh")
                     }
@@ -1496,47 +1647,139 @@ private fun CobfAndroidApp(activity: MainActivity) {
                 }
 
                 MobileTab.MEMBERS -> {
-                    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(followedMembers, key = { it.memberId }) { member ->
-                            val pref = syncState.followedMembers[member.memberId]
-                            val notify = pref?.let { !it.isDeleted && it.notify } ?: false
-                            Card(modifier = Modifier.fillMaxWidth()) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                ) {
-                                    Column(Modifier.weight(1f)) {
-                                        Text(member.name, fontWeight = FontWeight.SemiBold)
-                                        member.notifyFrequency?.let {
-                                            Text(it, style = MaterialTheme.typography.bodySmall)
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(
+                                selected = !showTopicsTab,
+                                onClick = { showTopicsTab = false },
+                                label = { Text("Members (${followedMembers.size})") },
+                            )
+                            FilterChip(
+                                selected = showTopicsTab,
+                                onClick = { showTopicsTab = true },
+                                label = { Text("Topics (${followedTopics.size})") },
+                            )
+                        }
+                        if (!showTopicsTab) {
+                            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(followedMembers, key = { it.memberId }) { member ->
+                                    val pref = syncState.followedMembers[member.memberId]
+                                    val notify = pref?.let { !it.isDeleted && it.notify } ?: false
+                                    Card(modifier = Modifier.fillMaxWidth()) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                        ) {
+                                            Column(Modifier.weight(1f)) {
+                                                Text(member.name, fontWeight = FontWeight.SemiBold)
+                                                member.notifyFrequency?.let {
+                                                    Text(it, style = MaterialTheme.typography.bodySmall)
+                                                }
+                                            }
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Icon(
+                                                    if (notify) Icons.Default.Notifications else Icons.Default.NotificationsOff,
+                                                    contentDescription = "Notifications",
+                                                    modifier = Modifier.size(18.dp),
+                                                )
+                                                Spacer(Modifier.width(6.dp))
+                                                Switch(
+                                                    checked = notify,
+                                                    onCheckedChange = { on ->
+                                                        persist(
+                                                            syncState.copy(
+                                                                followedMembers = syncState.followedMembers + (
+                                                                    member.memberId to FollowNotifyPref(
+                                                                        id = member.memberId,
+                                                                        displayName = member.name,
+                                                                        enabledInApp = true,
+                                                                        notify = on,
+                                                                        updatedAt = System.currentTimeMillis(),
+                                                                    )
+                                                                    ),
+                                                            ),
+                                                        )
+                                                    },
+                                                )
+                                            }
                                         }
                                     }
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(
-                                            if (notify) Icons.Default.Notifications else Icons.Default.NotificationsOff,
-                                            contentDescription = "Notifications",
-                                            modifier = Modifier.size(18.dp),
+                                }
+                            }
+                        } else {
+                            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (followedTopics.isEmpty()) {
+                                    item {
+                                        Text(
+                                            "No followed topics loaded yet — tap Refresh.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
-                                        Spacer(Modifier.width(6.dp))
-                                        Switch(
-                                            checked = notify,
-                                            onCheckedChange = { on ->
-                                                persist(
-                                                    syncState.copy(
-                                                        followedMembers = syncState.followedMembers + (
-                                                            member.memberId to FollowNotifyPref(
-                                                                id = member.memberId,
-                                                                displayName = member.name,
-                                                                enabledInApp = true,
-                                                                notify = on,
-                                                                updatedAt = System.currentTimeMillis(),
-                                                            )
-                                                            ),
-                                                    ),
-                                                )
+                                    }
+                                } else {
+                                    items(followedTopics, key = { it.topicId }) { ft ->
+                                        val pref = syncState.followedTopics[ft.topicId]
+                                        val notify = pref?.let { !it.isDeleted && it.notify } ?: false
+                                        Card(
+                                            modifier = Modifier.fillMaxWidth().clickable {
+                                                openTopicUrl = ft.url
+                                                val cached = cache.getLatestCachedTopicPage(ft.topicId)
+                                                if (cached != null && cached.posts.isNotEmpty()) {
+                                                    openTopic = cached
+                                                }
+                                                if (!demoMode) {
+                                                    scope.launch {
+                                                        runCatching {
+                                                            val fresh = client.fetchTopicPage(ft.url)
+                                                            openTopic = fresh
+                                                            cache.saveTopicPage(fresh, System.currentTimeMillis())
+                                                        }.onFailure { err ->
+                                                            logger.e("Net", "Failed to open followed topic", err)
+                                                        }
+                                                    }
+                                                }
                                             },
-                                        )
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                            ) {
+                                                Column(Modifier.weight(1f)) {
+                                                    Text(ft.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                    ft.notifyFrequency?.let {
+                                                        Text(it, style = MaterialTheme.typography.bodySmall)
+                                                    }
+                                                }
+                                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                                    Icon(
+                                                        if (notify) Icons.Default.Notifications else Icons.Default.NotificationsOff,
+                                                        contentDescription = "Topic notifications",
+                                                        modifier = Modifier.size(18.dp),
+                                                    )
+                                                    Spacer(Modifier.width(6.dp))
+                                                    Switch(
+                                                        checked = notify,
+                                                        onCheckedChange = { on ->
+                                                            persist(
+                                                                syncState.copy(
+                                                                    followedTopics = syncState.followedTopics + (
+                                                                        ft.topicId to FollowNotifyPref(
+                                                                            id = ft.topicId,
+                                                                            displayName = ft.title,
+                                                                            enabledInApp = true,
+                                                                            notify = on,
+                                                                            updatedAt = System.currentTimeMillis(),
+                                                                        )
+                                                                        ),
+                                                                ),
+                                                            )
+                                                        },
+                                                    )
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }

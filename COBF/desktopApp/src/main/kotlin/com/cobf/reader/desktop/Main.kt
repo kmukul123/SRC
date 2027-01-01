@@ -90,12 +90,15 @@ import com.cobf.reader.model.SavedPostEntry
 import com.cobf.reader.model.TopicPage
 import com.cobf.reader.model.TopicPost
 import com.cobf.reader.network.CobfClient
+import com.cobf.reader.sync.LocalFolderSyncTransport
+import com.cobf.reader.sync.SyncEngine
 import com.cobf.reader.tts.SpeechTextFormatter
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import java.awt.Desktop
+import java.io.File
 import java.net.URI
 
 private val HighContrastDarkColors = darkColorScheme(
@@ -166,7 +169,9 @@ internal fun CobfReaderApp(
 ) {
     val scope = rememberCoroutineScope()
     val stateStore = remember { LocalFileStateStore() }
+    val cache = remember { if (initialDemoMode) null else DesktopCacheProvider.open() }
     val credentialStore = remember { WindowsDpapiCredentialStore() }
+    var syncFolderPath by remember { mutableStateOf(cache?.getMeta("sync_folder_path").orEmpty()) }
     val logger = remember {
         AppLogger(
             initialEnabled = true,
@@ -290,9 +295,21 @@ internal fun CobfReaderApp(
                 val page = client.fetchStream(url)
                 streamItems = page.items
                 csrfKey = page.csrfKey
+                val streamKey = if (tab == AppTab.MEMBERS_STREAM) "followed_members" else "all"
+                cache?.saveActivityItems(streamKey, page.items)
                 statusMessage = "Loaded ${page.items.size} items"
+                logger.i("Net", "Loaded and cached ${page.items.size} items ($streamKey)")
             }.onFailure { err ->
-                statusMessage = "Error: ${err.message}"
+                val streamKey = if (tab == AppTab.MEMBERS_STREAM) "followed_members" else "all"
+                val cached = cache?.getActivityItems(streamKey).orEmpty()
+                if (cached.isNotEmpty()) {
+                    streamItems = cached
+                    statusMessage = "Offline — showing ${cached.size} cached items"
+                    logger.w("Cache", "Network failed; loaded ${cached.size} cached items ($streamKey)")
+                } else {
+                    statusMessage = "Error: ${err.message}"
+                    logger.e("Net", "Stream load failed ($streamKey)", err)
+                }
             }
             isLoading = false
         }
@@ -661,6 +678,57 @@ internal fun CobfReaderApp(
                         modifier = Modifier.fillMaxSize(),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
+                        Card(modifier = Modifier.fillMaxWidth()) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text("Local cache & Sync", fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    "Synced state (cobf_state.json) is separate from offline cache (cobf_cache.db).",
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                                OutlinedTextField(
+                                    value = syncFolderPath,
+                                    onValueChange = {
+                                        syncFolderPath = it
+                                        cache?.setMeta("sync_folder_path", it.trim())
+                                    },
+                                    label = { Text("Shared sync folder path") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(
+                                        onClick = {
+                                            val path = syncFolderPath.trim()
+                                            if (path.isBlank()) {
+                                                logger.w("Sync", "Enter a shared folder path before syncing")
+                                                return@Button
+                                            }
+                                            scope.launch {
+                                                runCatching {
+                                                    val engine = SyncEngine(LocalFolderSyncTransport(File(path)))
+                                                    val result = engine.sync(syncState)
+                                                    persist(result.mergedState)
+                                                    logger.i("Sync", "Synced cobf_state.json (uploaded=${result.uploadedToRemote})")
+                                                }.onFailure { err ->
+                                                    logger.e("Sync", "Folder sync failed", err)
+                                                }
+                                            }
+                                        },
+                                    ) {
+                                        Text("Sync Now")
+                                    }
+                                    OutlinedButton(onClick = {
+                                        cache?.clearContentCache()
+                                        logger.i("Cache", "Cleared offline cache (preferences & bookmarks preserved)")
+                                    }) {
+                                        Text("Clear Cache")
+                                    }
+                                }
+                            }
+                        }
                         Card(modifier = Modifier.fillMaxWidth()) {
                             Row(
                                 modifier = Modifier.fillMaxWidth().padding(12.dp),

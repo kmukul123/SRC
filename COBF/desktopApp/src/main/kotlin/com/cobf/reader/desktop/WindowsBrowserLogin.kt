@@ -19,7 +19,11 @@ object WindowsBrowserLogin {
         loginUrl: String = "${CobfClient.BASE_FORUM_URL}login/",
         timeoutMs: Long = 180_000L,
     ): String = withContext(Dispatchers.IO) {
-        Playwright.create().use { playwright ->
+        // Reuse system-installed Microsoft Edge instead of downloading Playwright's bundled browsers.
+        val createOptions = Playwright.CreateOptions().setEnv(
+            mapOf("PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD" to "1"),
+        )
+        Playwright.create(createOptions).use { playwright ->
             val launchOptions = BrowserType.LaunchOptions()
                 .setHeadless(false)
                 .setChannel("msedge")

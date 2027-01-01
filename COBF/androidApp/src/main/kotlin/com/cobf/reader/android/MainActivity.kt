@@ -696,8 +696,9 @@ private fun CobfAndroidApp(activity: MainActivity) {
                         )
                     }
                 } else {
-                    items(voices, key = { it.name }) { voice ->
+                    itemsIndexed(voices, key = { _, v -> v.name }) { idx, voice ->
                         val isSelected = voice.name == selectedVoiceName
+                        val isRecommended = idx == 0
                         Card(
                             modifier = Modifier.fillMaxWidth().clickable {
                                 selectedVoiceName = voice.name
@@ -720,8 +721,8 @@ private fun CobfAndroidApp(activity: MainActivity) {
                             ) {
                                 Column(Modifier.weight(1f)) {
                                     Text(
-                                        voice.name,
-                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                        if (isRecommended) "★ ${voice.name} (Recommended)" else voice.name,
+                                        fontWeight = if (isSelected || isRecommended) FontWeight.Bold else FontWeight.Medium,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )

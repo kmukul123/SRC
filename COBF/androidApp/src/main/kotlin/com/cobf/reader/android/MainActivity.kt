@@ -263,23 +263,37 @@ private fun CobfAndroidApp(activity: MainActivity) {
         }
     }
 
-    suspend fun fetchInitialWithExtraPage(url: String): Pair<List<ActivityItem>, String?> {
+    suspend fun fetchInitialBatch(
+        url: String,
+        targetCount: Int = 500,
+    ): Pair<List<ActivityItem>, String?> {
         val first = client.fetchStream(url)
         val key = first.csrfKey
-        val oldest = first.oldestTimestamp
-        if (key == null || oldest == null || !first.hasMore) {
-            return first.items to key
+        val accumulated = first.items.toMutableList()
+        val seen = accumulated.map { it.commentId }.toMutableSet()
+        streamItems = accumulated.toList()
+        csrfKey = key
+        statusMessage = "Loaded ${accumulated.size} / $targetCount items..."
+
+        if (key == null || !first.hasMore) {
+            return accumulated to key
         }
-        val second = runCatching {
-            client.loadMoreActivity(streamUrl = url, beforeTimestamp = oldest, csrfKey = key)
-        }.getOrNull()
-        val combined = if (second != null) {
-            val seen = first.items.map { it.commentId }.toSet()
-            first.items + second.items.filterNot { it.commentId in seen }
-        } else {
-            first.items
+
+        var oldest = first.oldestTimestamp
+        while (accumulated.size < targetCount && oldest != null) {
+            kotlinx.coroutines.delay(200L)
+            val next = runCatching {
+                client.loadMoreActivity(streamUrl = url, beforeTimestamp = oldest, csrfKey = key)
+            }.getOrNull() ?: break
+            val added = next.items.filter { seen.add(it.commentId) }
+            if (added.isEmpty()) break
+            accumulated.addAll(added)
+            oldest = accumulated.minOfOrNull { it.timestampUnix }
+            streamItems = accumulated.toList()
+            statusMessage = "Loaded ${accumulated.size} items..."
+            if (!next.hasMore) break
         }
-        return combined to key
+        return accumulated to key
     }
 
     fun loadStream(tab: MobileTab) {
@@ -292,7 +306,7 @@ private fun CobfAndroidApp(activity: MainActivity) {
         scope.launch {
             isLoading = true
             runCatching {
-                val (items, key) = fetchInitialWithExtraPage(url)
+                val (items, key) = fetchInitialBatch(url, targetCount = 500)
                 streamItems = items
                 csrfKey = key
                 statusMessage = "Loaded ${items.size} items"
@@ -357,7 +371,7 @@ private fun CobfAndroidApp(activity: MainActivity) {
         scope.launch {
             isLoading = true
             runCatching {
-                val (items, key) = fetchInitialWithExtraPage(CobfClient.MEMBERS_I_FOLLOW_URL)
+                val (items, key) = fetchInitialBatch(CobfClient.MEMBERS_I_FOLLOW_URL, targetCount = 500)
                 streamItems = items
                 csrfKey = key
                 followedMembers = client.fetchFollowedMembers()

@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.DynamicFeed
 import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.Logout
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.OpenInBrowser
@@ -71,6 +72,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
+import com.cobf.reader.auth.StoredSession
 import com.cobf.reader.domain.FeedFilter
 import com.cobf.reader.model.ActivityItem
 import com.cobf.reader.model.FollowNotifyPref
@@ -156,12 +158,17 @@ internal fun CobfReaderApp(
 ) {
     val scope = rememberCoroutineScope()
     val stateStore = remember { LocalFileStateStore() }
+    val credentialStore = remember { WindowsDpapiCredentialStore() }
     val tts = remember { WindowsTtsEngine() }
     val httpClient = remember { HttpClient(OkHttp) }
 
+    val savedSession = remember {
+        if (initialDemoMode) null else credentialStore.loadSession()
+    }
+
     var syncState by remember { mutableStateOf(stateStore.load()) }
-    var cookieHeader by remember { mutableStateOf("") }
-    var loggedIn by remember { mutableStateOf(initialDemoMode) }
+    var cookieHeader by remember { mutableStateOf(savedSession?.cookieHeader.orEmpty()) }
+    var loggedIn by remember { mutableStateOf(initialDemoMode || savedSession != null) }
     var demoMode by remember { mutableStateOf(initialDemoMode) }
 
     var activeTab by remember { mutableStateOf(initialTab) }
@@ -171,7 +178,7 @@ internal fun CobfReaderApp(
     var followedMembersOnServer by remember {
         mutableStateOf(if (initialDemoMode) sampleFollowedMembers() else emptyList())
     }
-    var csrfKey by remember { mutableStateOf<String?>(null) }
+    var csrfKey by remember { mutableStateOf<String?>(savedSession?.csrfKey) }
     var selectedItem by remember {
         mutableStateOf(if (initialDemoMode && initialOpenFirstTopic) sampleItems().firstOrNull() else null)
     }
@@ -328,7 +335,14 @@ internal fun CobfReaderApp(
                         streamItems = stream.items
                         csrfKey = stream.csrfKey
                         followedMembersOnServer = client.fetchFollowedMembers()
-                        statusMessage = "Loaded ${stream.items.size} items and ${followedMembersOnServer.size} followed members"
+                        credentialStore.saveSession(
+                            StoredSession(
+                                cookieHeader = cookieHeader.trim(),
+                                csrfKey = stream.csrfKey,
+                                savedAtEpochMs = System.currentTimeMillis(),
+                            ),
+                        )
+                        statusMessage = "Saved encrypted session (DPAPI) · loaded ${stream.items.size} items and ${followedMembersOnServer.size} followed members"
                     }.onFailure { err ->
                         statusMessage = "Sign-in load failed: ${err.message}"
                     }
@@ -372,6 +386,25 @@ internal fun CobfReaderApp(
                     label = { Text(tab.label, maxLines = 1) },
                 )
             }
+            Spacer(Modifier.weight(1f))
+            NavigationRailItem(
+                selected = false,
+                onClick = {
+                    stopTts()
+                    if (!demoMode) credentialStore.clearSession()
+                    cookieHeader = ""
+                    csrfKey = null
+                    streamItems = emptyList()
+                    openTopic = null
+                    selectedItem = null
+                    loggedIn = false
+                    demoMode = false
+                    statusMessage = null
+                },
+                icon = { Icon(Icons.Default.Logout, contentDescription = "Sign out") },
+                label = { Text("Sign out", maxLines = 1) },
+            )
+            Spacer(Modifier.height(8.dp))
         }
 
         // Left pane: Feed / Saved / Followed Members / Ignored Threads

@@ -18,6 +18,9 @@ A **custom cross-platform native app** (primarily **Android**, plus **Windows De
 ### Authentication & Session
 - [ ] Log in to `thecobf.com` inside the app.
 - [ ] Stay logged in across app restarts (persistent session/cookies).
+- [ ] **Secure encrypted credential/session storage (never synced):** Store session cookies (and optional login password) encrypted with hardware-backed OS security:
+  - **Android:** **Android Keystore + `BiometricPrompt`** (fingerprint / biometric unlock, AES-256-GCM).
+  - **Windows:** **Windows DPAPI / Credential Manager** (optional Windows Hello).
 - [ ] **Post-login onboarding flow:** After logging in, load the **Activity page** and show the list of **COBF members the user is already following** so they can **select which ones to add to the app** (including per-member `notify: ON/OFF`).
 
 ### Feeds & Activity Tracking
@@ -95,3 +98,4 @@ A **custom cross-platform native app** (primarily **Android**, plus **Windows De
 - **2027-01-01:** Added **Saved / Bookmarked Posts** page and **serverless cross-device sync** scope (`ignored_threads`, per-follow `notify` settings, `saved_posts`, `read_watermarks`). Noted ~~P2P LAN sync~~ rejected due to complexity, background limits, and open-port security risks.
 - **2027-01-01:** Added **Text-to-Speech (TTS) read-aloud** requirement (speak author + message, auto-advance to next message, playback controls).
 - **2027-01-01:** Added **post-login flow** (load Activity page + show followed COBF members to select and add), **write-tests-as-we-go** policy, and **GitHub Actions** builds for Android APK & Windows Desktop.
+- **2027-01-01:** Added **biometric-encrypted local credential/session storage** requirement (Android Keystore + `BiometricPrompt`, Windows DPAPI / Credential Manager; never synced to Google Drive).

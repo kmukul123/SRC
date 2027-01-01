@@ -41,6 +41,15 @@ object ScreenshotRenderer {
                 )
             }
         }
+        renderScene(File(outDir, "04_settings_logs.png")) {
+            CobfReaderTheme {
+                CobfReaderApp(
+                    initialDemoMode = true,
+                    initialTab = AppTab.SETTINGS,
+                    initialOpenFirstTopic = true,
+                )
+            }
+        }
         println("Rendered screenshots to ${outDir.absolutePath}")
     }
 

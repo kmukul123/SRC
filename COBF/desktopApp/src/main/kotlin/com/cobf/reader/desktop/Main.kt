@@ -20,11 +20,11 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.DynamicFeed
 import androidx.compose.material.icons.filled.Group
-import androidx.compose.material.icons.filled.Logout
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.OpenInBrowser
@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Stop
@@ -56,6 +57,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -74,6 +76,8 @@ import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import com.cobf.reader.auth.StoredSession
 import com.cobf.reader.domain.FeedFilter
+import com.cobf.reader.logging.AppLogger
+import com.cobf.reader.logging.LogLevel
 import com.cobf.reader.model.ActivityItem
 import com.cobf.reader.model.FollowNotifyPref
 import com.cobf.reader.model.FollowedMember
@@ -121,6 +125,7 @@ internal enum class AppTab(val label: String) {
     SAVED("Saved"),
     MEMBERS("Members"),
     IGNORED("Ignored"),
+    SETTINGS("Settings"),
 }
 
 fun main(args: Array<String>) {
@@ -159,6 +164,20 @@ internal fun CobfReaderApp(
     val scope = rememberCoroutineScope()
     val stateStore = remember { LocalFileStateStore() }
     val credentialStore = remember { WindowsDpapiCredentialStore() }
+    val logger = remember {
+        AppLogger(
+            initialEnabled = true,
+            clock = { System.currentTimeMillis() },
+        ).also {
+            it.i("App", "COBF Reader started (logging enabled by default)")
+            if (initialDemoMode) {
+                it.i("Demo", "Loaded sample COBF stream and followed members")
+                it.d("Sync", "Local state ready; Drive sync not connected yet")
+            }
+        }
+    }
+    val loggingEnabled by logger.enabledFlow.collectAsState()
+    val logEntries by logger.entriesFlow.collectAsState()
     val tts = remember { WindowsTtsEngine() }
     val httpClient = remember { HttpClient(OkHttp) }
 
@@ -221,9 +240,10 @@ internal fun CobfReaderApp(
         ttsIndex = -1
     }
 
-    fun startTtsFrom(index: Int, posts: List<TopicPost>) {
+        fun startTtsFrom(index: Int, posts: List<TopicPost>) {
         if (posts.isEmpty()) return
         stopTts()
+        logger.i("TTS", "Starting read-aloud from post ${index + 1}/${posts.size}")
         ttsPlaying = true
         ttsJob = scope.launch {
             var i = index.coerceIn(0, posts.lastIndex)
@@ -380,6 +400,7 @@ internal fun CobfReaderApp(
                             AppTab.SAVED -> Icons.Default.Bookmark
                             AppTab.MEMBERS -> Icons.Default.Group
                             AppTab.IGNORED -> Icons.Default.VisibilityOff
+                            AppTab.SETTINGS -> Icons.Default.Settings
                         }
                         Icon(icon, contentDescription = tab.label)
                     },
@@ -401,7 +422,7 @@ internal fun CobfReaderApp(
                     demoMode = false
                     statusMessage = null
                 },
-                icon = { Icon(Icons.Default.Logout, contentDescription = "Sign out") },
+                icon = { Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = "Sign out") },
                 label = { Text("Sign out", maxLines = 1) },
             )
             Spacer(Modifier.height(8.dp))
@@ -619,6 +640,78 @@ internal fun CobfReaderApp(
                                         Text("Unignore")
                                     }
                                 }
+                            }
+                        }
+                    }
+                }
+
+                AppTab.SETTINGS -> {
+                    Column(
+                        modifier = Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Card(modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("Enable app logging", fontWeight = FontWeight.SemiBold)
+                                    Text(
+                                        "On by default. Secrets (cookies, csrfKey, passwords) are auto-redacted.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                }
+                                Switch(
+                                    checked = loggingEnabled,
+                                    onCheckedChange = { on ->
+                                        if (on) {
+                                            logger.enabled = true
+                                            logger.i("Settings", "Logging enabled")
+                                        } else {
+                                            logger.i("Settings", "Logging disabled")
+                                            logger.enabled = false
+                                        }
+                                    },
+                                )
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                "Logs (${logEntries.size})",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            TextButton(onClick = { logger.clear() }) {
+                                Text("Clear logs")
+                            }
+                        }
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(MaterialTheme.colorScheme.surfaceContainerLowest)
+                                .padding(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            items(logEntries.asReversed()) { entry ->
+                                val levelColor = when (entry.level) {
+                                    LogLevel.ERROR -> Color(0xFFF87171)
+                                    LogLevel.WARN -> Color(0xFFFBBF24)
+                                    LogLevel.INFO -> MaterialTheme.colorScheme.primary
+                                    LogLevel.DEBUG -> MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                                Text(
+                                    text = "[${entry.level}] ${entry.tag}: ${entry.message}",
+                                    color = levelColor,
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
                             }
                         }
                     }

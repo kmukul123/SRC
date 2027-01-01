@@ -385,7 +385,9 @@ private fun CobfAndroidApp(activity: MainActivity) {
             isLoading = true
             runCatching {
                 val list = client.fetchFollowedMembers()
-                val topics = runCatching { client.fetchFollowedTopics() }.getOrDefault(followedTopics)
+                val topics = runCatching { client.fetchFollowedTopics() }
+                    .onFailure { err -> logger.e("Net", "Failed to load followed topics", err) }
+                    .getOrDefault(followedTopics)
                 saveMembers(list)
                 saveFollowedTopics(topics)
                 statusMessage = "Loaded ${list.size} members · ${topics.size} topics"
@@ -402,6 +404,7 @@ private fun CobfAndroidApp(activity: MainActivity) {
         url: String,
         streamKey: String,
         targetCount: Int = 250,
+        updateMainStream: Boolean = true,
     ): Triple<List<ActivityItem>, String?, Int> {
         val existingCached = cache.getActivityItems(streamKey, limit = 500L)
         val cachedIds = existingCached.map { it.commentId }.toSet()
@@ -420,7 +423,7 @@ private fun CobfAndroidApp(activity: MainActivity) {
         }
         val mergedInitial = cache.getActivityItems(streamKey, limit = 500L)
         if (streamKey == "all") allStreamItems = mergedInitial
-        streamItems = mergedInitial
+        if (updateMainStream) streamItems = mergedInitial
         csrfKey = key
 
         // If we already have cached history and hit an already-seen item, stop early (fast & gentle on Cloudflare).
@@ -441,8 +444,10 @@ private fun CobfAndroidApp(activity: MainActivity) {
             cache.saveActivityItems(streamKey, added)
             val updated = cache.getActivityItems(streamKey, limit = 500L)
             if (streamKey == "all") allStreamItems = updated
-            streamItems = updated
-            statusMessage = "Loaded ${updated.size} items..."
+            if (updateMainStream) {
+                streamItems = updated
+                statusMessage = "Loaded ${updated.size} items..."
+            }
             if (isIncremental && next.items.any { it.commentId in cachedIds }) break
             oldest = next.oldestTimestamp
             if (!next.hasMore) break
@@ -477,16 +482,21 @@ private fun CobfAndroidApp(activity: MainActivity) {
                 csrfKey = key
                 if (tab == MobileTab.FOLLOWING && followingFilter != FollowingFilter.MEMBERS) {
                     runCatching {
-                        val allFirst = client.fetchStream(CobfClient.ALL_ACTIVITY_URL)
-                        if (allFirst.items.isNotEmpty()) {
-                            cache.saveActivityItems("all", allFirst.items)
-                            allStreamItems = cache.getActivityItems("all", limit = 500L)
-                        }
+                        val (allItems, _, allFetched) = fetchInitialBatch(
+                            CobfClient.ALL_ACTIVITY_URL,
+                            streamKey = "all",
+                            targetCount = 250,
+                            updateMainStream = false,
+                        )
+                        allStreamItems = allItems
+                        logger.i("Net", "Backfilled all activity for followed topics: $allFetched fetched, ${allItems.size} cached")
+                    }.onFailure { err ->
+                        logger.e("Net", "Failed to refresh All Activity for followed topics", err)
                     }
                     if (followedTopics.isEmpty()) {
                         runCatching { client.fetchFollowedTopics() }
-                            .getOrNull()
-                            ?.let { saveFollowedTopics(it) }
+                            .onSuccess { saveFollowedTopics(it) }
+                            .onFailure { err -> logger.e("Net", "Failed to load followed topics", err) }
                     }
                 }
                 val syncedNow = System.currentTimeMillis()
@@ -673,7 +683,7 @@ private fun CobfAndroidApp(activity: MainActivity) {
                 if (stale || streamItems.isEmpty()) {
                     loadStream(MobileTab.FOLLOWING)
                 }
-                if (followedMembers.isEmpty()) {
+                if (followedMembers.isEmpty() || followedTopics.isEmpty()) {
                     loadFollowedMembers()
                 }
             }
@@ -1551,21 +1561,29 @@ private fun CobfAndroidApp(activity: MainActivity) {
                                     onClick = {
                                         followingFilter = option
                                         if (option != FollowingFilter.MEMBERS && !demoMode) {
-                                            if (allStreamItems.isEmpty() || followedTopics.isEmpty()) {
+                                            if (allStreamItems.size < 100 || followedTopics.isEmpty()) {
                                                 scope.launch {
-                                                    if (allStreamItems.isEmpty()) {
-                                                        runCatching {
-                                                            val first = client.fetchStream(CobfClient.ALL_ACTIVITY_URL)
-                                                            if (first.items.isNotEmpty()) {
-                                                                cache.saveActivityItems("all", first.items)
-                                                                allStreamItems = cache.getActivityItems("all", limit = 500L)
-                                                            }
-                                                        }
-                                                    }
                                                     if (followedTopics.isEmpty()) {
                                                         runCatching { client.fetchFollowedTopics() }
-                                                            .getOrNull()
-                                                            ?.let { saveFollowedTopics(it) }
+                                                            .onSuccess { saveFollowedTopics(it) }
+                                                            .onFailure { err -> logger.e("Net", "Failed to load followed topics", err) }
+                                                    }
+                                                    if (allStreamItems.size < 100) {
+                                                        isLoading = true
+                                                        runCatching {
+                                                            val (allItems, allKey, fetched) = fetchInitialBatch(
+                                                                CobfClient.ALL_ACTIVITY_URL,
+                                                                streamKey = "all",
+                                                                targetCount = 250,
+                                                                updateMainStream = false,
+                                                            )
+                                                            allStreamItems = allItems
+                                                            if (allKey != null) csrfKey = allKey
+                                                            logger.i("Net", "Loaded $fetched All Activity items for Topics filter (${allItems.size} cached)")
+                                                        }.onFailure { err ->
+                                                            logger.e("Net", "Failed to backfill All Activity for Topics filter", err)
+                                                        }
+                                                        isLoading = false
                                                     }
                                                 }
                                             }
@@ -1577,16 +1595,25 @@ private fun CobfAndroidApp(activity: MainActivity) {
                         }
                     }
                     if (activeTab == MobileTab.FOLLOWING && followingFilter == FollowingFilter.TOPICS && visible.isEmpty()) {
-                        Text(
-                            if (followedTopicIds.isEmpty()) {
-                                "No followed topics loaded yet — tap Refresh or check the Members → Topics tab."
-                            } else {
-                                "No recent posts from your ${followedTopicIds.size} followed topic(s) in cache yet — scroll or tap Refresh."
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier.padding(vertical = 12.dp),
-                        )
+                        ) {
+                            Text(
+                                if (followedTopicIds.isEmpty()) {
+                                    "No followed topics loaded yet — tap Refresh or check the Members → Topics tab."
+                                } else {
+                                    "No matches in ${allStreamItems.size} cached All Activity posts across ${followedTopicIds.size} followed topic(s)."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            if (followedTopicIds.isNotEmpty() && !isLoading) {
+                                OutlinedButton(onClick = { loadMore() }) {
+                                    Text("Load older All Activity")
+                                }
+                            }
+                        }
                     }
                     val listState = rememberLazyListState()
                     LaunchedEffect(listState, visible.size, isLoading) {

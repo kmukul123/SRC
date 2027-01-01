@@ -52,14 +52,20 @@ class FollowedContentParser {
         val doc = Ksoup.parse(html)
         return doc.select("""#elFollowedContent ol.ipsDataList[data-role="tableRows"] > li.ipsDataItem""")
             .mapNotNull { li ->
-                val link = li.selectFirst(".ipsDataItem_main h4.ipsDataItem_title a") ?: return@mapNotNull null
+                val link = li.selectFirst(".ipsDataItem_main h4.ipsDataItem_title a")
+                    ?: li.selectFirst(".ipsDataItem_main .ipsDataItem_title a")
+                    ?: li.selectFirst(".ipsDataItem_main h4 a")
+                    ?: li.selectFirst(".ipsDataItem_main h3 a")
+                    ?: return@mapNotNull null
                 val title = link.text().trim()
                 val url = link.attr("href").trim()
 
+                val rawFollowId = li.attr("data-followid").removePrefix("topic-").ifBlank { null }
                 val buttonFollowId = li.selectFirst("""[data-controller="core.front.core.followButton"]""")
                     ?.attr("data-followid")
                     ?.ifBlank { null }
-                val topicId = buttonFollowId ?: UrlIds.extractTopicId(url) ?: return@mapNotNull null
+                val topicId = buttonFollowId ?: rawFollowId ?: UrlIds.extractTopicId(url)
+                    ?: return@mapNotNull null
 
                 val notifyFrequency = li.selectFirst("""li[data-role="followFrequency"]""")
                     ?.text()

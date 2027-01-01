@@ -63,4 +63,6 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.ktor.client.okhttp)
     implementation(libs.sqldelight.android.driver)
+    implementation(libs.coil.compose)
+    implementation(libs.coil.network.okhttp)
 }

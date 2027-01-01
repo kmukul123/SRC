@@ -87,6 +87,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
@@ -112,7 +113,13 @@ import com.cobf.reader.model.TopicPage
 import com.cobf.reader.model.TopicPost
 import com.cobf.reader.network.CobfClient
 import com.cobf.reader.parser.LinkifyHelper
+import com.cobf.reader.parser.PostImagesHelper
+import com.cobf.reader.parser.TimestampFormatter
 import com.cobf.reader.tts.SpeechTextFormatter
+import coil3.compose.AsyncImage
+import coil3.network.NetworkHeaders
+import coil3.network.httpHeaders
+import coil3.request.ImageRequest
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
 import kotlinx.coroutines.Job
@@ -639,7 +646,12 @@ private fun CobfAndroidApp(activity: MainActivity) {
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Text(post.authorName, fontWeight = FontWeight.Bold)
+                                Column {
+                                    Text(post.authorName, fontWeight = FontWeight.Bold)
+                                    TimestampFormatter.formatCompact(post.timestampIso)?.let { ts ->
+                                        Text(ts, style = MaterialTheme.typography.labelSmall)
+                                    }
+                                }
                                 Row {
                                     IconButton(onClick = { startTtsFrom(idx, topic.posts) }) {
                                         Icon(Icons.Default.PlayArrow, contentDescription = "Read from here")
@@ -688,6 +700,32 @@ private fun CobfAndroidApp(activity: MainActivity) {
                                 }
                             }
                             Text(annotated)
+                            val imageUrls = remember(post.bodyHtml) { PostImagesHelper.extractImageUrls(post.bodyHtml) }
+                            if (imageUrls.isNotEmpty()) {
+                                Spacer(Modifier.height(8.dp))
+                                imageUrls.forEach { imageUrl ->
+                                    val req = remember(imageUrl, session?.cookieHeader) {
+                                        ImageRequest.Builder(context)
+                                            .data(imageUrl)
+                                            .httpHeaders(
+                                                NetworkHeaders.Builder().apply {
+                                                    session?.cookieHeader?.takeIf { it.isNotBlank() }?.let { set("Cookie", it) }
+                                                    set("Referer", CobfClient.BASE_FORUM_URL)
+                                                }.build(),
+                                            )
+                                            .build()
+                                    }
+                                    AsyncImage(
+                                        model = req,
+                                        contentDescription = "Post image",
+                                        contentScale = ContentScale.FillWidth,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 4.dp)
+                                            .clip(RoundedCornerShape(8.dp)),
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -827,7 +865,15 @@ private fun CobfAndroidApp(activity: MainActivity) {
                                             Icon(Icons.Default.VisibilityOff, contentDescription = "Ignore")
                                         }
                                     }
-                                    Text("${item.authorName} · ${item.forumName.orEmpty()}", style = MaterialTheme.typography.labelSmall)
+                                    val ts = TimestampFormatter.formatCompact(item.timestampIso)
+                                    Text(
+                                        buildString {
+                                            append(item.authorName)
+                                            if (!item.forumName.isNullOrBlank()) append(" · ${item.forumName}")
+                                            if (ts != null) append(" · $ts")
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                    )
                                     if (item.snippet.isNotBlank()) {
                                         Spacer(Modifier.height(4.dp))
                                         Text(item.snippet, style = MaterialTheme.typography.bodySmall, maxLines = 2)

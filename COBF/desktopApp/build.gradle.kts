@@ -18,6 +18,8 @@ dependencies {
     implementation(libs.ktor.client.okhttp)
     implementation(libs.sqldelight.sqlite.driver)
     implementation(libs.playwright)
+    implementation(libs.coil.compose)
+    implementation(libs.coil.network.okhttp)
 }
 
 compose.desktop {

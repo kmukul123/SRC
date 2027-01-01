@@ -162,6 +162,7 @@ data class ReadWatermark(
     val topicId: String,
     val lastReadCommentId: String? = null,
     val lastReadTimestampUnix: Long,
+    val hasManualUnread: Boolean = false,
 )
 
 @Serializable

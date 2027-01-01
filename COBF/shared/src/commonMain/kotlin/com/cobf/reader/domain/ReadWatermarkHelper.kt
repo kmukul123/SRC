@@ -24,13 +24,26 @@ object ReadWatermarkHelper {
             posts.getOrNull(postIndex - 1)?.commentId
         }
         val updated = if (newLastReadId == null) {
-            state.readWatermarks - topicId
+            if (currentlyUnread) {
+                state.readWatermarks - topicId
+            } else {
+                state.readWatermarks + (
+                    topicId to ReadWatermark(
+                        topicId = topicId,
+                        lastReadCommentId = null,
+                        lastReadTimestampUnix = 0L,
+                        hasManualUnread = true,
+                    )
+                    )
+            }
         } else {
+            val isNowUnread = !currentlyUnread || postIndex < posts.lastIndex
             state.readWatermarks + (
                 topicId to ReadWatermark(
                     topicId = topicId,
                     lastReadCommentId = newLastReadId,
-                    lastReadTimestampUnix = nowUnixSeconds,
+                    lastReadTimestampUnix = if (isNowUnread) 0L else nowUnixSeconds,
+                    hasManualUnread = isNowUnread,
                 )
                 )
         }

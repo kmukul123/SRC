@@ -72,6 +72,11 @@ class FeedFilterTest {
         )
         assertFalse(FeedFilter.isEffectivelyUnread(item("c1", "14738", "1", isUnread = true, timestampUnix = 5000L), state))
         assertTrue(FeedFilter.isEffectivelyUnread(item("c2", "14738", "1", isUnread = true, timestampUnix = 5001L), state))
+
+        val manualUnreadState = LocalSyncState(
+            readWatermarks = mapOf("14738" to ReadWatermark("14738", "600", lastReadTimestampUnix = 0L, hasManualUnread = true))
+        )
+        assertTrue(FeedFilter.isEffectivelyUnread(item("c3", "14738", "1", isUnread = false, timestampUnix = 4000L), manualUnreadState))
     }
 
     @Test

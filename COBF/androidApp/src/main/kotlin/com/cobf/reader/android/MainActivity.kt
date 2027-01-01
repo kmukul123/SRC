@@ -353,7 +353,7 @@ private fun CobfAndroidApp(activity: MainActivity) {
     suspend fun fetchInitialBatch(
         url: String,
         streamKey: String,
-        targetCount: Int = 100,
+        targetCount: Int = 250,
     ): Pair<List<ActivityItem>, String?> {
         val existingCached = cache.getActivityItems(streamKey, limit = 500L)
         val cachedIds = existingCached.map { it.commentId }.toSet()
@@ -421,7 +421,7 @@ private fun CobfAndroidApp(activity: MainActivity) {
             isLoading = true
             statusMessage = "Refreshing from COBF..."
             runCatching {
-                val (items, key) = fetchInitialBatch(url, streamKey = streamKey, targetCount = 100)
+                val (items, key) = fetchInitialBatch(url, streamKey = streamKey, targetCount = 250)
                 streamItems = items
                 csrfKey = key
                 val topicCount = FeedFilter.groupByTopic(FeedFilter.hideIgnored(items, syncState)).size
@@ -502,7 +502,7 @@ private fun CobfAndroidApp(activity: MainActivity) {
                 val (items, key) = fetchInitialBatch(
                     CobfClient.MEMBERS_I_FOLLOW_URL,
                     streamKey = "followed_members",
-                    targetCount = 100,
+                    targetCount = 250,
                 )
                 streamItems = items
                 csrfKey = key
@@ -1013,23 +1013,15 @@ private fun CobfAndroidApp(activity: MainActivity) {
                                 }
                                 Row {
                                     IconButton(onClick = {
-                                        val newLastReadId = if (isUnreadPost) {
-                                            post.commentId
-                                        } else {
-                                            topic.posts.getOrNull(idx - 1)?.commentId
-                                        }
-                                        val updatedMap = if (newLastReadId == null) {
-                                            syncState.readWatermarks - topic.topicId
-                                        } else {
-                                            syncState.readWatermarks + (
-                                                topic.topicId to ReadWatermark(
-                                                    topicId = topic.topicId,
-                                                    lastReadCommentId = newLastReadId,
-                                                    lastReadTimestampUnix = System.currentTimeMillis() / 1000L,
-                                                )
-                                                )
-                                        }
-                                        persist(syncState.copy(readWatermarks = updatedMap))
+                                        val nextState = com.cobf.reader.domain.ReadWatermarkHelper.togglePostReadState(
+                                            state = syncState,
+                                            topicId = topic.topicId,
+                                            posts = topic.posts,
+                                            postIndex = idx,
+                                            currentlyUnread = isUnreadPost,
+                                            nowUnixSeconds = System.currentTimeMillis() / 1000L,
+                                        )
+                                        persist(nextState)
                                         scope.launch {
                                             threadSnackbar.showSnackbar(
                                                 if (isUnreadPost) "Marked read" else "Marked unread from here",

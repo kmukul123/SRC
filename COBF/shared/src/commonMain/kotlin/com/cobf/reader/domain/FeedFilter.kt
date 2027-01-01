@@ -70,8 +70,9 @@ object FeedFilter {
      */
     fun isEffectivelyUnread(item: ActivityItem, state: LocalSyncState): Boolean {
         val watermark = state.readWatermarks[item.topicId]
-        if (watermark != null && item.timestampUnix <= watermark.lastReadTimestampUnix) {
-            return false
+        if (watermark != null) {
+            if (watermark.hasManualUnread) return true
+            if (item.timestampUnix <= watermark.lastReadTimestampUnix) return false
         }
         return item.isUnread
     }

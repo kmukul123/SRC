@@ -40,7 +40,7 @@ class ReadWatermarkHelperTest {
         )
         assertEquals("p1", state.readWatermarks["14738"]?.lastReadCommentId)
 
-        // Mark p1 unread -> clears watermark completely
+        // Mark p1 unread -> sets hasManualUnread=true with null lastReadCommentId
         state = ReadWatermarkHelper.togglePostReadState(
             state = state,
             topicId = "14738",
@@ -49,6 +49,7 @@ class ReadWatermarkHelperTest {
             currentlyUnread = false,
             nowUnixSeconds = 1010L,
         )
-        assertNull(state.readWatermarks["14738"])
+        assertNull(state.readWatermarks["14738"]?.lastReadCommentId)
+        kotlin.test.assertTrue(state.readWatermarks["14738"]?.hasManualUnread == true)
     }
 }

@@ -74,4 +74,40 @@ class CobfClientTest {
         assertEquals("456", page.items[0].commentId)
         assertEquals("Sam", page.items[0].authorName)
     }
+
+    @Test
+    fun followOrUpdateNotifySendsExpectedAjaxPostParams() = runTest {
+        var capturedUrl = ""
+        var capturedBody = ""
+        var capturedXRequestedWith: String? = null
+
+        val mockEngine = MockEngine { request ->
+            capturedUrl = request.url.toString()
+            capturedXRequestedWith = request.headers["X-Requested-With"]
+            capturedBody = (request.body as? FormDataContent)?.formData?.entries()
+                ?.joinToString("&") { (k, v) -> "$k=${v.first()}" }.orEmpty()
+            respond(
+                content = """{"message":"Saved"}""",
+                status = HttpStatusCode.OK,
+                headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+            )
+        }
+
+        val client = CobfClient(httpClient = HttpClient(mockEngine))
+        val ok = client.followOrUpdateNotify(
+            followApp = "forums",
+            followArea = "topic",
+            followId = "14738",
+            followType = "none",
+            csrfKey = "csrf999",
+        )
+
+        assertTrue(ok)
+        assertEquals("XMLHttpRequest", capturedXRequestedWith)
+        assertTrue(capturedUrl.contains("follow_app=forums"))
+        assertTrue(capturedUrl.contains("follow_area=topic"))
+        assertTrue(capturedUrl.contains("follow_id=14738"))
+        assertTrue(capturedBody.contains("follow_type=none"))
+        assertTrue(capturedBody.contains("csrfKey=csrf999"))
+    }
 }

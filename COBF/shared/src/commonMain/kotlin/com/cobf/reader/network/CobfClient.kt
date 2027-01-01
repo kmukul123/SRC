@@ -136,6 +136,53 @@ class CobfClient(
         return topicParser.parseTopicPage(response.bodyAsText(), topicUrl = topicUrl)
     }
 
+    /**
+     * Follows a topic or member (or updates notification frequency) using the verified
+     * IPS AJAX POST endpoint (`/forum/notifications/?do=follow...`).
+     *
+     * @param followApp `"forums"` for topics, `"core"` for members.
+     * @param followArea `"topic"` or `"member"`.
+     * @param followType `"immediate"`, `"daily"`, `"weekly"`, or `"none"`.
+     */
+    suspend fun followOrUpdateNotify(
+        followApp: String,
+        followArea: String,
+        followId: String,
+        followType: String = "immediate",
+        csrfKey: String,
+        publicFollow: Boolean = true,
+    ): Boolean {
+        val url = "${BASE_FORUM_URL}notifications/?do=follow" +
+            "&follow_app=$followApp&follow_area=$followArea&follow_id=$followId"
+        val params = Parameters.build {
+            append("follow_type", followType)
+            append("follow_public_checkbox", if (publicFollow) "1" else "0")
+            append("follow_public", if (publicFollow) "1" else "0")
+            append("follow_submitted", "1")
+            append("radio_follow_type__empty", "0")
+            append("csrfKey", csrfKey)
+        }
+        val response = httpClient.post(url) {
+            applySessionHeaders(referer = BASE_FORUM_URL)
+            header("X-Requested-With", "XMLHttpRequest")
+            header(HttpHeaders.Accept, "*/*")
+            setBody(FormDataContent(params))
+        }
+        return response.status.isSuccess()
+    }
+
+    /**
+     * Unfollows a topic or member using the `do=unfollow` URL parsed from the follow form.
+     */
+    suspend fun unfollow(unfollowUrl: String): Boolean {
+        val response = httpClient.post(unfollowUrl) {
+            applySessionHeaders(referer = BASE_FORUM_URL)
+            header("X-Requested-With", "XMLHttpRequest")
+            header(HttpHeaders.Accept, "*/*")
+        }
+        return response.status.isSuccess()
+    }
+
     private fun io.ktor.client.request.HttpRequestBuilder.applySessionHeaders(referer: String) {
         header(HttpHeaders.Referrer, referer)
         header(HttpHeaders.UserAgent, DEFAULT_USER_AGENT)

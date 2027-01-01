@@ -281,6 +281,9 @@ private fun CobfAndroidApp(activity: MainActivity) {
     var lastSyncEpochMs by remember {
         mutableStateOf(cache.getMeta(CobfPollWorker.LAST_SYNC_KEY)?.toLongOrNull())
     }
+    var lastSyncCount by remember {
+        mutableStateOf(cache.getMeta(CobfPollWorker.LAST_SYNC_COUNT_KEY)?.toIntOrNull())
+    }
     var showErrorsOnly by remember { mutableStateOf(false) }
     val feedSnackbar = remember { SnackbarHostState() }
 
@@ -389,7 +392,7 @@ private fun CobfAndroidApp(activity: MainActivity) {
         url: String,
         streamKey: String,
         targetCount: Int = 250,
-    ): Pair<List<ActivityItem>, String?> {
+    ): Triple<List<ActivityItem>, String?, Int> {
         val existingCached = cache.getActivityItems(streamKey, limit = 500L)
         val cachedIds = existingCached.map { it.commentId }.toSet()
         val isIncremental = existingCached.size >= targetCount
@@ -412,7 +415,7 @@ private fun CobfAndroidApp(activity: MainActivity) {
         // If we already have cached history and hit an already-seen item, stop early (fast & gentle on Cloudflare).
         val hitCached = isIncremental && first.items.any { it.commentId in cachedIds }
         if (key == null || !first.hasMore || hitCached) {
-            return mergedInitial to key
+            return Triple(mergedInitial, key, fresh.size)
         }
 
         var oldest = first.oldestTimestamp
@@ -432,7 +435,7 @@ private fun CobfAndroidApp(activity: MainActivity) {
             oldest = next.oldestTimestamp
             if (!next.hasMore) break
         }
-        return cache.getActivityItems(streamKey, limit = 500L) to key
+        return Triple(cache.getActivityItems(streamKey, limit = 500L), key, fresh.size)
     }
 
     fun loadStream(tab: MobileTab) {
@@ -456,17 +459,17 @@ private fun CobfAndroidApp(activity: MainActivity) {
             isLoading = true
             statusMessage = "Refreshing from COBF..."
             runCatching {
-                val (items, key) = fetchInitialBatch(url, streamKey = streamKey, targetCount = 250)
+                val (items, key, refreshedCount) = fetchInitialBatch(url, streamKey = streamKey, targetCount = 250)
                 streamItems = items
                 csrfKey = key
                 val syncedNow = System.currentTimeMillis()
                 lastSyncEpochMs = syncedNow
+                lastSyncCount = refreshedCount
                 cache.setMeta(CobfPollWorker.LAST_SYNC_KEY, syncedNow.toString())
+                cache.setMeta(CobfPollWorker.LAST_SYNC_COUNT_KEY, refreshedCount.toString())
                 val topicCount = FeedFilter.groupByTopic(FeedFilter.hideIgnored(items, syncState)).size
-                val summary = "Refreshed · ${items.size} cached replies ($topicCount topics)"
-                statusMessage = summary
-                logger.i("Net", summary)
-                feedSnackbar.showSnackbar(summary)
+                statusMessage = null
+                logger.i("Net", "Refreshed · $refreshedCount items fetched, ${items.size} cached ($topicCount topics)")
             }.onFailure { err ->
                 if (cachedNow.isNotEmpty()) {
                     val msg = "Offline — showing ${cachedNow.size} cached replies"
@@ -537,15 +540,20 @@ private fun CobfAndroidApp(activity: MainActivity) {
         scope.launch {
             isLoading = true
             runCatching {
-                val (items, key) = fetchInitialBatch(
+                val (items, key, refreshedCount) = fetchInitialBatch(
                     CobfClient.MEMBERS_I_FOLLOW_URL,
                     streamKey = "followed_members",
                     targetCount = 250,
                 )
                 streamItems = items
                 csrfKey = key
+                val syncedNow = System.currentTimeMillis()
+                lastSyncEpochMs = syncedNow
+                lastSyncCount = refreshedCount
+                cache.setMeta(CobfPollWorker.LAST_SYNC_KEY, syncedNow.toString())
+                cache.setMeta(CobfPollWorker.LAST_SYNC_COUNT_KEY, refreshedCount.toString())
                 saveMembers(client.fetchFollowedMembers())
-                statusMessage = "Loaded ${items.size} items · ${followedMembers.size} followed members"
+                statusMessage = null
             }.onFailure { err ->
                 logger.e("Net", "Post-login load failed", err)
                 statusMessage = "Post-login load failed: ${err.message}"
@@ -624,6 +632,7 @@ private fun CobfAndroidApp(activity: MainActivity) {
                 logger.i("Auth", "Unlocked saved session with biometric/keystore")
                 val latestSync = cache.getMeta(CobfPollWorker.LAST_SYNC_KEY)?.toLongOrNull()
                 lastSyncEpochMs = latestSync
+                lastSyncCount = cache.getMeta(CobfPollWorker.LAST_SYNC_COUNT_KEY)?.toIntOrNull()
                 val stale = latestSync == null || (System.currentTimeMillis() - latestSync) > 30L * 60L * 1000L
                 if (stale || streamItems.isEmpty()) {
                     loadStream(MobileTab.FOLLOWING)
@@ -1464,11 +1473,13 @@ private fun CobfAndroidApp(activity: MainActivity) {
                 val iso = java.time.Instant.ofEpochMilli(epochMs).toString()
                 val formatted = formatIsoLocal(iso)
                 if (formatted != null) {
+                    val countSuffix = lastSyncCount?.let { " ($it)" }.orEmpty()
                     Text(
-                        "Last synced: $formatted",
+                        "Last synced: $formatted$countSuffix",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    Spacer(Modifier.height(4.dp))
                 }
             }
             statusMessage?.let {

@@ -268,7 +268,7 @@ private fun CobfAndroidApp(activity: MainActivity) {
 
     suspend fun fetchInitialBatch(
         url: String,
-        targetCount: Int = 500,
+        targetCount: Int = 100,
     ): Pair<List<ActivityItem>, String?> {
         val first = client.fetchStream(url)
         val key = first.csrfKey
@@ -309,7 +309,7 @@ private fun CobfAndroidApp(activity: MainActivity) {
         scope.launch {
             isLoading = true
             runCatching {
-                val (items, key) = fetchInitialBatch(url, targetCount = 500)
+                val (items, key) = fetchInitialBatch(url, targetCount = 100)
                 streamItems = items
                 csrfKey = key
                 statusMessage = "Loaded ${items.size} items"
@@ -374,7 +374,7 @@ private fun CobfAndroidApp(activity: MainActivity) {
         scope.launch {
             isLoading = true
             runCatching {
-                val (items, key) = fetchInitialBatch(CobfClient.MEMBERS_I_FOLLOW_URL, targetCount = 500)
+                val (items, key) = fetchInitialBatch(CobfClient.MEMBERS_I_FOLLOW_URL, targetCount = 100)
                 streamItems = items
                 csrfKey = key
                 followedMembers = client.fetchFollowedMembers()

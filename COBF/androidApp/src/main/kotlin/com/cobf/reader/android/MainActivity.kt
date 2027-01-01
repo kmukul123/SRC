@@ -170,6 +170,12 @@ private enum class MobileTab(val label: String) {
     SETTINGS("Settings"),
 }
 
+private enum class FollowingFilter(val label: String) {
+    BOTH("Both"),
+    MEMBERS("Members"),
+    TOPICS("Topics"),
+}
+
 class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -251,8 +257,12 @@ private fun CobfAndroidApp(activity: MainActivity) {
 
     val jsonCodec = remember { kotlinx.serialization.json.Json { ignoreUnknownKeys = true } }
     var activeTab by remember { mutableStateOf(MobileTab.FOLLOWING) }
+    var followingFilter by remember { mutableStateOf(FollowingFilter.BOTH) }
     var streamItems by remember {
         mutableStateOf(cache.getActivityItems("followed_members", limit = 500L))
+    }
+    var allStreamItems by remember {
+        mutableStateOf(cache.getActivityItems("all", limit = 500L))
     }
     var followedMembers by remember {
         mutableStateOf(
@@ -409,6 +419,7 @@ private fun CobfAndroidApp(activity: MainActivity) {
             cache.saveActivityItems(streamKey, fresh)
         }
         val mergedInitial = cache.getActivityItems(streamKey, limit = 500L)
+        if (streamKey == "all") allStreamItems = mergedInitial
         streamItems = mergedInitial
         csrfKey = key
 
@@ -429,6 +440,7 @@ private fun CobfAndroidApp(activity: MainActivity) {
             fresh.addAll(added)
             cache.saveActivityItems(streamKey, added)
             val updated = cache.getActivityItems(streamKey, limit = 500L)
+            if (streamKey == "all") allStreamItems = updated
             streamItems = updated
             statusMessage = "Loaded ${updated.size} items..."
             if (isIncremental && next.items.any { it.commentId in cachedIds }) break
@@ -461,7 +473,22 @@ private fun CobfAndroidApp(activity: MainActivity) {
             runCatching {
                 val (items, key, refreshedCount) = fetchInitialBatch(url, streamKey = streamKey, targetCount = 250)
                 streamItems = items
+                if (streamKey == "all") allStreamItems = items
                 csrfKey = key
+                if (tab == MobileTab.FOLLOWING && followingFilter != FollowingFilter.MEMBERS) {
+                    runCatching {
+                        val allFirst = client.fetchStream(CobfClient.ALL_ACTIVITY_URL)
+                        if (allFirst.items.isNotEmpty()) {
+                            cache.saveActivityItems("all", allFirst.items)
+                            allStreamItems = cache.getActivityItems("all", limit = 500L)
+                        }
+                    }
+                    if (followedTopics.isEmpty()) {
+                        runCatching { client.fetchFollowedTopics() }
+                            .getOrNull()
+                            ?.let { saveFollowedTopics(it) }
+                    }
+                }
                 val syncedNow = System.currentTimeMillis()
                 lastSyncEpochMs = syncedNow
                 lastSyncCount = refreshedCount
@@ -489,24 +516,33 @@ private fun CobfAndroidApp(activity: MainActivity) {
 
     fun loadMore() {
         if (demoMode) return
-        val oldest = streamItems.minOfOrNull { it.timestampUnix } ?: return
+        val useAllStream = activeTab == MobileTab.ALL ||
+            (activeTab == MobileTab.FOLLOWING && followingFilter == FollowingFilter.TOPICS)
+        val sourceList = if (useAllStream) allStreamItems else streamItems
+        val oldest = sourceList.minOfOrNull { it.timestampUnix } ?: return
         val key = csrfKey ?: run {
             statusMessage = "Missing csrfKey — tap Refresh first"
             return
         }
-        val streamKey = if (activeTab == MobileTab.FOLLOWING) "followed_members" else "all"
-        val url = if (activeTab == MobileTab.FOLLOWING) {
-            CobfClient.MEMBERS_I_FOLLOW_URL
-        } else {
+        val streamKey = if (useAllStream) "all" else "followed_members"
+        val url = if (useAllStream) {
             CobfClient.ALL_ACTIVITY_URL
+        } else {
+            CobfClient.MEMBERS_I_FOLLOW_URL
         }
         scope.launch {
             isLoading = true
             runCatching {
                 val page = client.loadMoreActivity(streamUrl = url, beforeTimestamp = oldest, csrfKey = key)
                 cache.saveActivityItems(streamKey, page.items)
-                streamItems = cache.getActivityItems(streamKey, limit = 500L)
-                statusMessage = "Loaded ${page.items.size} older items (${streamItems.size} total)"
+                val updated = cache.getActivityItems(streamKey, limit = 500L)
+                if (useAllStream) {
+                    allStreamItems = updated
+                    if (activeTab == MobileTab.ALL) streamItems = updated
+                } else {
+                    streamItems = updated
+                }
+                statusMessage = "Loaded ${page.items.size} older items (${updated.size} total)"
                 logger.i("Net", "Appended ${page.items.size} older items from ${activeTab.label}")
             }.onFailure { err ->
                 statusMessage = "Load more failed: ${err.message}"
@@ -1489,7 +1525,69 @@ private fun CobfAndroidApp(activity: MainActivity) {
 
             when (activeTab) {
                 MobileTab.FOLLOWING, MobileTab.ALL -> {
-                    val visible = FeedFilter.groupByTopic(FeedFilter.hideIgnored(streamItems, syncState))
+                    val followedTopicIds = remember(followedTopics, syncState.followedTopics) {
+                        followedTopics.map { it.topicId }.toSet() + syncState.followedTopics.keys
+                    }
+                    val displaySource = if (activeTab == MobileTab.FOLLOWING) {
+                        when (followingFilter) {
+                            FollowingFilter.MEMBERS -> streamItems
+                            FollowingFilter.TOPICS -> allStreamItems.filter { it.topicId in followedTopicIds }
+                            FollowingFilter.BOTH -> (
+                                streamItems + allStreamItems.filter { it.topicId in followedTopicIds }
+                            ).distinctBy { it.commentId }.sortedByDescending { it.timestampUnix }
+                        }
+                    } else {
+                        streamItems
+                    }
+                    val visible = FeedFilter.groupByTopic(FeedFilter.hideIgnored(displaySource, syncState))
+                    if (activeTab == MobileTab.FOLLOWING) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(bottom = 6.dp),
+                        ) {
+                            FollowingFilter.entries.forEach { option ->
+                                FilterChip(
+                                    selected = followingFilter == option,
+                                    onClick = {
+                                        followingFilter = option
+                                        if (option != FollowingFilter.MEMBERS && !demoMode) {
+                                            if (allStreamItems.isEmpty() || followedTopics.isEmpty()) {
+                                                scope.launch {
+                                                    if (allStreamItems.isEmpty()) {
+                                                        runCatching {
+                                                            val first = client.fetchStream(CobfClient.ALL_ACTIVITY_URL)
+                                                            if (first.items.isNotEmpty()) {
+                                                                cache.saveActivityItems("all", first.items)
+                                                                allStreamItems = cache.getActivityItems("all", limit = 500L)
+                                                            }
+                                                        }
+                                                    }
+                                                    if (followedTopics.isEmpty()) {
+                                                        runCatching { client.fetchFollowedTopics() }
+                                                            .getOrNull()
+                                                            ?.let { saveFollowedTopics(it) }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    },
+                                    label = { Text(option.label) },
+                                )
+                            }
+                        }
+                    }
+                    if (activeTab == MobileTab.FOLLOWING && followingFilter == FollowingFilter.TOPICS && visible.isEmpty()) {
+                        Text(
+                            if (followedTopicIds.isEmpty()) {
+                                "No followed topics loaded yet — tap Refresh or check the Members → Topics tab."
+                            } else {
+                                "No recent posts from your ${followedTopicIds.size} followed topic(s) in cache yet — scroll or tap Refresh."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(vertical = 12.dp),
+                        )
+                    }
                     val listState = rememberLazyListState()
                     LaunchedEffect(listState, visible.size, isLoading) {
                         snapshotFlow {

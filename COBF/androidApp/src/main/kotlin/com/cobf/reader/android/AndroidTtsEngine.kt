@@ -1,6 +1,7 @@
 package com.cobf.reader.android
 
 import android.content.Context
+import android.os.PowerManager
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import com.cobf.reader.tts.SpeechTextFormatter
@@ -19,7 +20,14 @@ class AndroidTtsEngine(context: Context) {
     @Volatile
     private var ready = false
 
-    private val tts = TextToSpeech(context.applicationContext) { status ->
+    private val appContext = context.applicationContext
+    private val powerManager = appContext.getSystemService(Context.POWER_SERVICE) as PowerManager
+    private val wakeLock = powerManager.newWakeLock(
+        PowerManager.PARTIAL_WAKE_LOCK,
+        "COBFReader::TtsPlayback",
+    ).apply { setReferenceCounted(false) }
+
+    private val tts = TextToSpeech(appContext) { status ->
         ready = (status == TextToSpeech.SUCCESS)
         if (ready) {
             setLanguageSafely()
@@ -36,14 +44,34 @@ class AndroidTtsEngine(context: Context) {
         pauseSettings: TtsPauseSettings = TtsPauseSettings(),
     ): Boolean {
         val segments = SpeechTextFormatter.toPauseSegments(text, pauseSettings)
-        for (segment in segments) {
-            val ok = speakSingleChunk(segment.text, speechRate)
-            if (!ok) return false
-            if (segment.pauseAfterMs > 0) {
-                delay(segment.pauseAfterMs.toLong())
+        acquireWakeLock()
+        try {
+            for (segment in segments) {
+                val ok = speakSingleChunk(segment.text, speechRate)
+                if (!ok) return false
+                if (segment.pauseAfterMs > 0) {
+                    delay(segment.pauseAfterMs.toLong())
+                }
+            }
+            return true
+        } finally {
+            releaseWakeLock()
+        }
+    }
+
+    private fun acquireWakeLock() {
+        runCatching {
+            if (!wakeLock.isHeld) {
+                // Safety timeout: 30 minutes max per post playback.
+                wakeLock.acquire(30L * 60L * 1000L)
             }
         }
-        return true
+    }
+
+    private fun releaseWakeLock() {
+        runCatching {
+            if (wakeLock.isHeld) wakeLock.release()
+        }
     }
 
     private suspend fun speakSingleChunk(text: String, speechRate: Float): Boolean =
@@ -72,10 +100,12 @@ class AndroidTtsEngine(context: Context) {
         }
 
     fun stop() {
+        releaseWakeLock()
         runCatching { tts.stop() }
     }
 
     fun shutdown() {
+        releaseWakeLock()
         runCatching {
             tts.stop()
             tts.shutdown()

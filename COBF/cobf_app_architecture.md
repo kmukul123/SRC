@@ -114,3 +114,7 @@ No synthetic UUIDs needed — COBF exposes permanent numeric IDs everywhere:
 - **2027-01-01:** Shifted from ~~Android-only (Jsoup/OkHttp/Room)~~ to **Kotlin Multiplatform + Compose Multiplatform** (`Ksoup` + `Ktor` + `SQLDelight`), added **local dev proxy** note for browser CORS testing, and local storage schema for `followed_members`, `followed_threads`, `ignored_threads` with per-item `notify` flags.
 - **2027-01-01:** Dropped ~~Web/browser target~~ in favor of **Windows Desktop + Android** — no CORS, no proxy needed, same `OkHttp` engine on both.
 - **2027-01-01:** Locked **read-only v1** (no reply/CKEditor integration needed; **"Open in Browser"** handles replying and advanced forum actions).
+- **2027-01-01:** **Implemented & verified locally (16/16 JVM unit tests passing):**
+  - `:shared` KMP module (`Models`, `UrlIds`, `ActivityStreamParser`, `FollowedContentParser`, `TopicPageParser`, `CobfClient`, `SyncStateMerger`, `SyncStateCodec`, `FeedFilter`, `SpeechTextFormatter`, `SecureCredentialStore`, SQLDelight `CobfCacheDatabase` + `LocalCacheRepository`).
+  - `:desktopApp` Windows Compose Multiplatform app (high-contrast slate theme, Material icons, `WindowsDpapiCredentialStore`, `WindowsTtsEngine` `System.Speech` auto-advance, `LocalFileStateStore`, headless `ScreenshotRenderer` `--screenshots`).
+  - `.github/workflows/cobf-ci.yml` (`shared-tests` on `ubuntu-latest` + `windows-build` producing `COBF-Reader-Windows.zip`).

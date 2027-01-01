@@ -99,3 +99,4 @@ A **custom cross-platform native app** (primarily **Android**, plus **Windows De
 - **2027-01-01:** Added **Text-to-Speech (TTS) read-aloud** requirement (speak author + message, auto-advance to next message, playback controls).
 - **2027-01-01:** Added **post-login flow** (load Activity page + show followed COBF members to select and add), **write-tests-as-we-go** policy, and **GitHub Actions** builds for Android APK & Windows Desktop.
 - **2027-01-01:** Added **biometric-encrypted local credential/session storage** requirement (Android Keystore + `BiometricPrompt`, Windows DPAPI / Credential Manager; never synced to Google Drive).
+- **2027-01-01:** Completed Milestone 1–2 (`:shared` parsers/client/SQLDelight `cobf_cache.db`/sync merger/filters/TTS formatter/DPAPI credential store + `:desktopApp` Windows UI + headless `--screenshots` + GitHub Actions CI, 16/16 JVM unit tests passing).

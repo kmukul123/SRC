@@ -73,6 +73,21 @@
   - ~~**Tapatalk**~~ — COBF does not support Tapatalk.
   - ~~**Invision Community REST API**~~ — requires admin-issued API keys; unavailable to regular members.
 
+### Two-Store Separation (Synced State vs. Local-Only Cache)
+- **Store 1 — Synced User State (`cobf_state.json` via Google Drive `appDataFolder`, tiny ~KB):**
+  - `ignoredThreads`, `followedMembers` (`enabledInApp` + `notify`), `followedTopics` (`notify`), `savedPosts` (bookmarks + excerpt + note), and `readWatermarks`.
+  - Every entry uses `updatedAt` (epoch millis) + `isDeleted` tombstone for conflict-free LWW merges.
+- **Store 2 — Local-Only Cache DB (SQLDelight `cobf_cache.db`, NEVER synced):**
+  - Bulky server data strictly on local disk: cached activity items, cached topic pages/posts, avatar/image cache, session cookies/`csrfKey`, and `alreadyNotifiedCommentIds`.
+  - Can be cleared/rebuilt anytime without losing followed members, ignored threads, notification prefs, or saved posts.
+
+### Natural Primary Keys (From COBF / Invision Community)
+No synthetic UUIDs needed — COBF exposes permanent numeric IDs everywhere:
+- **Message / Post:** `commentId` (e.g. `720077` from `?do=findComment&comment=720077` and `data-commentid="720077"`).
+- **Topic / Thread:** `topicId` (e.g. `14738` from `/forum/topic/14738-.../`).
+- **Member:** `memberId` (e.g. `149` from `/forum/profile/149-.../`).
+- **Why required:** deduplicating pagination/auto-poll results, conflict-free bookmark/ignore sync, `readWatermarks`, and preventing duplicate notifications.
+
 ### Sync Architecture Note (Why Not Live SQLite / Custom P2P)
 - ~~**Syncing the live SQLite `.db` file directly**~~ → **Avoid:** Concurrent writes corrupt SQLite files.
 - **Recommended pattern:** Keep **SQLDelight** purely local on each device, and sync a small **timestamped JSON state file** (`cobf_state.json` with `updatedAt` + `isDeleted` tombstones) containing `ignored_threads`, per-follow `notify` flags, `saved_posts`, and `read_watermarks`. Both devices merge it cleanly into their local DB.

@@ -61,6 +61,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -85,6 +86,22 @@ import kotlinx.coroutines.launch
 import java.awt.Desktop
 import java.net.URI
 
+private val HighContrastDarkColors = darkColorScheme(
+    primary = Color(0xFF60A5FA),
+    onPrimary = Color(0xFF0B1220),
+    primaryContainer = Color(0xFF1E3A5F),
+    onPrimaryContainer = Color(0xFFF1F5F9),
+    secondary = Color(0xFF93C5FD),
+    onSecondary = Color(0xFF0B1220),
+    background = Color(0xFF0F141E),
+    onBackground = Color(0xFFF8FAFC),
+    surface = Color(0xFF131926),
+    onSurface = Color(0xFFF8FAFC),
+    surfaceVariant = Color(0xFF1E2636),
+    onSurfaceVariant = Color(0xFFDDE3EE),
+    outlineVariant = Color(0xFF334155),
+)
+
 private enum class AppTab(val label: String) {
     MEMBERS_STREAM("Following"),
     ALL_ACTIVITY("All"),
@@ -99,7 +116,7 @@ fun main() = application {
         title = "COBF Reader (Preview)",
         state = rememberWindowState(width = 1180.dp, height = 780.dp),
     ) {
-        MaterialTheme(colorScheme = darkColorScheme()) {
+        MaterialTheme(colorScheme = HighContrastDarkColors) {
             Surface(modifier = Modifier.fillMaxSize()) {
                 CobfReaderApp()
             }

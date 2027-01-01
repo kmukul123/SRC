@@ -70,6 +70,7 @@ A **custom cross-platform native app** (primarily **Android**, plus **Windows De
 - [ ] **Custom streams** support (e.g., Investment Ideas or user-created IPS streams).
 - [ ] **Rich media rendering** (inline images, quotes, links, tables, embedded videos/charts inside native thread view).
 - [ ] **Mark thread / mark site read** synced back to the forum server.
+- [ ] **Recommended / High-Signal Members discovery (v2 idea):** Suggest notable COBF contributors to follow based on objective forum signals (e.g., Investment Ideas engagement/reputation) or an editable curated list.
 - [ ] ~~**Sync ignored threads** (local-only Room DB is the baseline unless cloud sync is desired).~~ → **Confirmed (2027-01-01):** Store followed threads, ignored threads, and followed members locally.
 
 ---

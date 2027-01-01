@@ -207,6 +207,9 @@ internal fun CobfReaderApp(
     var ttsSpeed by remember {
         mutableStateOf(cache?.getMeta("tts_speed")?.toFloatOrNull() ?: 1.0f)
     }
+    var includeQuotesInTts by remember {
+        mutableStateOf(cache?.getMeta("tts_include_quotes") == "true")
+    }
     var pendingIgnoreItem by remember { mutableStateOf<ActivityItem?>(null) }
     val logger = remember {
         AppLogger(
@@ -298,7 +301,7 @@ internal fun CobfReaderApp(
             var i = index.coerceIn(0, posts.lastIndex)
             while (i < posts.size) {
                 ttsIndex = i
-                val speech = SpeechTextFormatter.formatForSpeech(posts[i], includeQuotes = false)
+                val speech = SpeechTextFormatter.formatForSpeech(posts[i], includeQuotes = includeQuotesInTts)
                 val sapiRate = ((ttsSpeed - 1.0f) * 5.0f).toInt().coerceIn(-10, 10)
                 val completed = tts.speak(
                     text = speech,
@@ -959,6 +962,20 @@ internal fun CobfReaderApp(
                                     },
                                     valueRange = 0f..3000f,
                                 )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text("Read quoted replies aloud", style = MaterialTheme.typography.bodySmall)
+                                    Switch(
+                                        checked = includeQuotesInTts,
+                                        onCheckedChange = { on ->
+                                            includeQuotesInTts = on
+                                            cache?.setMeta("tts_include_quotes", on.toString())
+                                        },
+                                    )
+                                }
                             }
                         }
                         Card(modifier = Modifier.fillMaxWidth()) {

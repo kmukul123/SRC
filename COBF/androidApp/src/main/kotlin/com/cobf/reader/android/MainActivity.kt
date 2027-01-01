@@ -275,6 +275,9 @@ private fun CobfAndroidApp(activity: MainActivity) {
     var ttsSpeed by remember {
         mutableStateOf(cache.getMeta("tts_speed")?.toFloatOrNull() ?: 1.0f)
     }
+    var includeQuotesInTts by remember {
+        mutableStateOf(cache.getMeta("tts_include_quotes") == "true")
+    }
     var selectedVoiceName by remember {
         mutableStateOf(cache.getMeta("tts_voice_name"))
     }
@@ -315,7 +318,7 @@ private fun CobfAndroidApp(activity: MainActivity) {
             var i = index.coerceIn(0, posts.lastIndex)
             while (i < posts.size) {
                 ttsIndex = i
-                val text = SpeechTextFormatter.formatForSpeech(posts[i], includeQuotes = false)
+                val text = SpeechTextFormatter.formatForSpeech(posts[i], includeQuotes = includeQuotesInTts)
                 if (!tts.speak(text, speechRate = ttsSpeed)) break
                 i++
             }
@@ -1585,6 +1588,28 @@ private fun CobfAndroidApp(activity: MainActivity) {
                                 OutlinedButton(onClick = { showIgnoredThreads = true }) {
                                     Text("Manage")
                                 }
+                            }
+                        }
+                        Card(modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("Read quoted replies aloud", fontWeight = FontWeight.SemiBold)
+                                    Text(
+                                        "Announce \"Quoting <member>\" and the original message before the reply.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                }
+                                Switch(
+                                    checked = includeQuotesInTts,
+                                    onCheckedChange = { on ->
+                                        includeQuotesInTts = on
+                                        cache.setMeta("tts_include_quotes", on.toString())
+                                    },
+                                )
                             }
                         }
                         Card(modifier = Modifier.fillMaxWidth()) {

@@ -365,7 +365,45 @@ internal fun CobfReaderApp(
     if (!loggedIn) {
         LoginScreen(
             cookieHeader = cookieHeader,
+            isSigningIn = isLoading,
+            statusMessage = statusMessage,
             onCookieChange = { cookieHeader = it },
+            onBrowserLogin = {
+                scope.launch {
+                    isLoading = true
+                    statusMessage = "Opening Microsoft Edge for COBF sign-in..."
+                    logger.i("Auth", "Launching Edge browser window for login")
+                    runCatching {
+                        val capturedCookies = WindowsBrowserLogin.loginAndCaptureCookies()
+                        cookieHeader = capturedCookies
+                        demoMode = false
+                        loggedIn = true
+                        activeTab = AppTab.MEMBERS_STREAM
+                        val browserClient = CobfClient(
+                            httpClient = httpClient,
+                            cookieHeaderProvider = { capturedCookies },
+                        )
+                        val stream = browserClient.fetchStream(CobfClient.MEMBERS_I_FOLLOW_URL)
+                        streamItems = stream.items
+                        csrfKey = stream.csrfKey
+                        cache?.saveActivityItems("followed_members", stream.items)
+                        followedMembersOnServer = browserClient.fetchFollowedMembers()
+                        credentialStore.saveSession(
+                            StoredSession(
+                                cookieHeader = capturedCookies,
+                                csrfKey = stream.csrfKey,
+                                savedAtEpochMs = System.currentTimeMillis(),
+                            ),
+                        )
+                        logger.i("Auth", "Captured & DPAPI-encrypted session · ${stream.items.size} items, ${followedMembersOnServer.size} followed members")
+                        statusMessage = "Signed in · ${stream.items.size} items · ${followedMembersOnServer.size} followed members"
+                    }.onFailure { err ->
+                        logger.e("Auth", "Browser login failed", err)
+                        statusMessage = "Login failed: ${err.message}"
+                    }
+                    isLoading = false
+                }
+            },
             onSignIn = {
                 demoMode = false
                 loggedIn = true
@@ -376,6 +414,7 @@ internal fun CobfReaderApp(
                         val stream = client.fetchStream(CobfClient.MEMBERS_I_FOLLOW_URL)
                         streamItems = stream.items
                         csrfKey = stream.csrfKey
+                        cache?.saveActivityItems("followed_members", stream.items)
                         followedMembersOnServer = client.fetchFollowedMembers()
                         credentialStore.saveSession(
                             StoredSession(
@@ -1017,7 +1056,10 @@ internal fun CobfReaderApp(
 @Composable
 private fun LoginScreen(
     cookieHeader: String,
+    isSigningIn: Boolean,
+    statusMessage: String?,
     onCookieChange: (String) -> Unit,
+    onBrowserLogin: () -> Unit,
     onSignIn: () -> Unit,
     onUseDemo: () -> Unit,
 ) {
@@ -1029,26 +1071,42 @@ private fun LoginScreen(
             ) {
                 Text("COBF Reader", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
                 Text(
-                    "Read-only cross-platform reader for Corner of Berkshire and Fairfax. " +
-                        "Paste your logged-in Cookie header from thecobf.com (never committed to git), " +
-                        "or open Demo Mode to test UI, ignore/follow toggles, saved posts, and Windows TTS.",
+                    "Sign in once via Microsoft Edge — cookies are captured automatically and " +
+                        "encrypted locally with Windows DPAPI (password is never stored or synced).",
                     style = MaterialTheme.typography.bodyMedium,
                 )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Button(onClick = onBrowserLogin, enabled = !isSigningIn) {
+                        Text(if (isSigningIn) "Waiting for login..." else "Sign in with Browser (Edge)")
+                    }
+                    OutlinedButton(onClick = onUseDemo, enabled = !isSigningIn) {
+                        Text("Open Demo Mode")
+                    }
+                }
+                if (!statusMessage.isNullOrBlank()) {
+                    Text(
+                        statusMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.secondary,
+                    )
+                }
+                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
                 OutlinedTextField(
                     value = cookieHeader,
                     onValueChange = onCookieChange,
-                    label = { Text("Cookie header (optional for demo)") },
+                    label = { Text("Optional: manual Cookie header") },
                     singleLine = false,
-                    maxLines = 3,
+                    maxLines = 2,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Button(onClick = onSignIn, enabled = cookieHeader.isNotBlank()) {
-                        Text("Load My COBF")
-                    }
-                    OutlinedButton(onClick = onUseDemo) {
-                        Text("Open Demo Mode")
-                    }
+                OutlinedButton(
+                    onClick = onSignIn,
+                    enabled = cookieHeader.isNotBlank() && !isSigningIn,
+                ) {
+                    Text("Load with Cookie")
                 }
             }
         }

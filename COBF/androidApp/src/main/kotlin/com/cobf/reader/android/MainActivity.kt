@@ -278,6 +278,9 @@ private fun CobfAndroidApp(activity: MainActivity) {
     var openTopicUrl by remember { mutableStateOf<String?>(null) }
     var isLoading by remember { mutableStateOf(false) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
+    var lastSyncEpochMs by remember {
+        mutableStateOf(cache.getMeta(CobfPollWorker.LAST_SYNC_KEY)?.toLongOrNull())
+    }
     var showErrorsOnly by remember { mutableStateOf(false) }
     val feedSnackbar = remember { SnackbarHostState() }
 
@@ -456,6 +459,9 @@ private fun CobfAndroidApp(activity: MainActivity) {
                 val (items, key) = fetchInitialBatch(url, streamKey = streamKey, targetCount = 250)
                 streamItems = items
                 csrfKey = key
+                val syncedNow = System.currentTimeMillis()
+                lastSyncEpochMs = syncedNow
+                cache.setMeta(CobfPollWorker.LAST_SYNC_KEY, syncedNow.toString())
                 val topicCount = FeedFilter.groupByTopic(FeedFilter.hideIgnored(items, syncState)).size
                 val summary = "Refreshed · ${items.size} cached replies ($topicCount topics)"
                 statusMessage = summary
@@ -616,7 +622,12 @@ private fun CobfAndroidApp(activity: MainActivity) {
                 session = saved
                 loggedIn = true
                 logger.i("Auth", "Unlocked saved session with biometric/keystore")
-                loadStream(MobileTab.FOLLOWING)
+                val latestSync = cache.getMeta(CobfPollWorker.LAST_SYNC_KEY)?.toLongOrNull()
+                lastSyncEpochMs = latestSync
+                val stale = latestSync == null || (System.currentTimeMillis() - latestSync) > 30L * 60L * 1000L
+                if (stale || streamItems.isEmpty()) {
+                    loadStream(MobileTab.FOLLOWING)
+                }
                 if (followedMembers.isEmpty()) {
                     loadFollowedMembers()
                 }
@@ -1447,6 +1458,17 @@ private fun CobfAndroidApp(activity: MainActivity) {
                     }) {
                         Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = "Sign out")
                     }
+                }
+            }
+            lastSyncEpochMs?.let { epochMs ->
+                val iso = java.time.Instant.ofEpochMilli(epochMs).toString()
+                val formatted = formatIsoLocal(iso)
+                if (formatted != null) {
+                    Text(
+                        "Last synced: $formatted",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
             statusMessage?.let {

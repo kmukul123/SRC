@@ -111,6 +111,7 @@ class CobfPollWorker(
                     cache.markCommentNotified(item.commentId, item.topicId, now)
                 }
             }
+            cache.setMeta(LAST_SYNC_KEY, System.currentTimeMillis().toString())
             appendPollLog(
                 cache,
                 "INFO",
@@ -152,6 +153,7 @@ class CobfPollWorker(
     companion object {
         const val CHANNEL_ID = "cobf_followed_activity"
         const val POLL_LOG_KEY = "poll_log_lines"
+        const val LAST_SYNC_KEY = "last_sync_epoch_ms"
         private const val WORK_NAME = "cobf_poll_followed_members"
         private const val MAX_CATCHUP_PAGES = 5
         private const val MAX_POLL_LOG_LINES = 80

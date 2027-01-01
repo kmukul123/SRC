@@ -263,6 +263,9 @@ private fun CobfAndroidApp(activity: MainActivity) {
     var ttsPlaying by remember { mutableStateOf(false) }
     var ttsIndex by remember { mutableIntStateOf(-1) }
     var ttsJob by remember { mutableStateOf<Job?>(null) }
+    var ttsSpeed by remember {
+        mutableStateOf(cache.getMeta("tts_speed")?.toFloatOrNull() ?: 1.0f)
+    }
 
     val client = remember(session?.cookieHeader) {
         CobfClient(
@@ -294,7 +297,7 @@ private fun CobfAndroidApp(activity: MainActivity) {
             while (i < posts.size) {
                 ttsIndex = i
                 val text = SpeechTextFormatter.formatForSpeech(posts[i], includeQuotes = false)
-                if (!tts.speak(text)) break
+                if (!tts.speak(text, speechRate = ttsSpeed)) break
                 i++
             }
             ttsPlaying = false
@@ -697,7 +700,18 @@ private fun CobfAndroidApp(activity: MainActivity) {
                         },
                         style = MaterialTheme.typography.labelLarge,
                     )
-                    Row {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(onClick = {
+                            val next = (ttsSpeed - 0.25f).coerceAtLeast(0.5f)
+                            ttsSpeed = next
+                            cache.setMeta("tts_speed", next.toString())
+                        }) { Text("-") }
+                        Text("${ttsSpeed}x", style = MaterialTheme.typography.labelMedium)
+                        TextButton(onClick = {
+                            val next = (ttsSpeed + 0.25f).coerceAtMost(2.5f)
+                            ttsSpeed = next
+                            cache.setMeta("tts_speed", next.toString())
+                        }) { Text("+") }
                         IconButton(onClick = { startTtsFrom((ttsIndex - 1).coerceAtLeast(0), topic.posts) }) {
                             Icon(Icons.Default.SkipPrevious, contentDescription = "Previous")
                         }

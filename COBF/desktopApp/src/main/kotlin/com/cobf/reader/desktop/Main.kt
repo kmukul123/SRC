@@ -196,7 +196,10 @@ internal fun CobfReaderApp(
         mutableIntStateOf(cache?.getMeta("tts_comma_pause_ms")?.toIntOrNull() ?: 250)
     }
     var sentencePauseMs by remember {
-        mutableIntStateOf(cache?.getMeta("tts_sentence_pause_ms")?.toIntOrNull() ?: 550)
+        mutableIntStateOf(cache?.getMeta("tts_sentence_pause_ms")?.toIntOrNull() ?: 2000)
+    }
+    var ttsSpeed by remember {
+        mutableStateOf(cache?.getMeta("tts_speed")?.toFloatOrNull() ?: 1.0f)
     }
     val logger = remember {
         AppLogger(
@@ -286,8 +289,10 @@ internal fun CobfReaderApp(
             while (i < posts.size) {
                 ttsIndex = i
                 val speech = SpeechTextFormatter.formatForSpeech(posts[i], includeQuotes = false)
+                val sapiRate = ((ttsSpeed - 1.0f) * 5.0f).toInt().coerceIn(-10, 10)
                 val completed = tts.speak(
                     text = speech,
+                    rate = sapiRate,
                     pauseSettings = TtsPauseSettings(
                         commaPauseMs = commaPauseMs,
                         sentencePauseMs = sentencePauseMs,
@@ -942,7 +947,7 @@ internal fun CobfReaderApp(
                                         sentencePauseMs = v
                                         cache?.setMeta("tts_sentence_pause_ms", v.toString())
                                     },
-                                    valueRange = 0f..2000f,
+                                    valueRange = 0f..3000f,
                                 )
                             }
                         }
@@ -1135,6 +1140,17 @@ internal fun CobfReaderApp(
                     IconButton(onClick = { stopTts() }) {
                         Icon(Icons.Default.Stop, contentDescription = "Stop")
                     }
+                    TextButton(onClick = {
+                        val next = (ttsSpeed - 0.25f).coerceAtLeast(0.5f)
+                        ttsSpeed = next
+                        cache?.setMeta("tts_speed", next.toString())
+                    }) { Text("-") }
+                    Text("${ttsSpeed}x", style = MaterialTheme.typography.labelMedium)
+                    TextButton(onClick = {
+                        val next = (ttsSpeed + 0.25f).coerceAtMost(2.5f)
+                        ttsSpeed = next
+                        cache?.setMeta("tts_speed", next.toString())
+                    }) { Text("+") }
                     if (ttsIndex in topic.posts.indices) {
                         Text(
                             "Speaking ${topic.posts[ttsIndex].authorName} (${ttsIndex + 1}/${topic.posts.size})",

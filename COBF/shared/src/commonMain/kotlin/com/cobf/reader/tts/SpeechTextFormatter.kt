@@ -8,7 +8,7 @@ import com.fleeksoft.ksoup.Ksoup
  */
 data class TtsPauseSettings(
     val commaPauseMs: Int = 250,
-    val sentencePauseMs: Int = 550,
+    val sentencePauseMs: Int = 2000,
 )
 
 /**

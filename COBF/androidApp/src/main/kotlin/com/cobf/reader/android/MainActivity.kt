@@ -213,8 +213,18 @@ private fun CobfAndroidApp(activity: MainActivity) {
     val cache = cacheHolder.second
     val credentialStore = remember { AndroidKeystoreCredentialStore(context) }
     val logger = remember {
-        AppLogger(initialEnabled = true, clock = { System.currentTimeMillis() }).also {
-            it.i("App", "COBF Android started (logging enabled by default)")
+        AppLogger(initialEnabled = true, clock = { System.currentTimeMillis() }).also { log ->
+            log.i("App", "COBF Android started (logging enabled by default)")
+            cache.getMeta(CobfPollWorker.POLL_LOG_KEY)
+                ?.split("\n")
+                ?.filter { it.isNotBlank() }
+                ?.forEach { raw ->
+                    val parts = raw.split("|", limit = 4)
+                    if (parts.size == 4) {
+                        val level = runCatching { LogLevel.valueOf(parts[0]) }.getOrDefault(LogLevel.INFO)
+                        log.log(level, parts[1], parts[3])
+                    }
+                }
         }
     }
     val loggingEnabled by logger.enabledFlow.collectAsState()

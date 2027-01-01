@@ -30,12 +30,16 @@ class CobfPollWorker(
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result {
-        val credentialStore = AndroidKeystoreCredentialStore(applicationContext)
-        val session = credentialStore.loadSession() ?: return Result.success()
-        val state = AndroidLocalStateStore(applicationContext).load()
-
         val driver = AndroidSqliteDriver(CobfCacheDatabase.Schema, applicationContext, "cobf_cache.db")
         val cache = LocalCacheRepository(CobfCacheDatabase(driver))
+        val credentialStore = AndroidKeystoreCredentialStore(applicationContext)
+        val session = credentialStore.loadSession()
+        if (session == null) {
+            appendPollLog(cache, "WARN", "No saved session; skipping background poll")
+            driver.close()
+            return Result.success()
+        }
+        val state = AndroidLocalStateStore(applicationContext).load()
         val httpClient = HttpClient(OkHttp)
 
         return try {
@@ -47,6 +51,7 @@ class CobfPollWorker(
             val cachedIds = cache.getActivityItems("followed_members", limit = 500L)
                 .map { it.commentId }
                 .toSet()
+            appendPollLog(cache, "INFO", "Background poll started (cached=${cachedIds.size})")
             val first = client.fetchStream(CobfClient.MEMBERS_I_FOLLOW_URL)
             val seenInPoll = linkedMapOf<String, com.cobf.reader.model.ActivityItem>()
             first.items.forEach { seenInPoll[it.commentId] = it }
@@ -106,13 +111,30 @@ class CobfPollWorker(
                     cache.markCommentNotified(item.commentId, item.topicId, now)
                 }
             }
+            appendPollLog(
+                cache,
+                "INFO",
+                "Poll OK: ${allFetched.size} items, $pagesFetched page(s), hitCached=$hitCached, notified=${toNotify.size}",
+            )
             Result.success()
-        } catch (_: Exception) {
+        } catch (err: Exception) {
+            appendPollLog(cache, "ERROR", "Poll failed: ${err.message ?: err::class.simpleName}")
             Result.retry()
         } finally {
             httpClient.close()
             driver.close()
         }
+    }
+
+    private fun appendPollLog(cache: LocalCacheRepository, level: String, message: String) {
+        val safeMsg = com.cobf.reader.logging.AppLogger.redactSecrets(message)
+        val line = "$level|Poll|${System.currentTimeMillis()}|$safeMsg"
+        val existing = cache.getMeta(POLL_LOG_KEY)
+            ?.split("\n")
+            ?.filter { it.isNotBlank() }
+            .orEmpty()
+        val updated = (existing + line).takeLast(MAX_POLL_LOG_LINES).joinToString("\n")
+        cache.setMeta(POLL_LOG_KEY, updated)
     }
 
     private fun ensureChannel() {
@@ -129,8 +151,10 @@ class CobfPollWorker(
 
     companion object {
         const val CHANNEL_ID = "cobf_followed_activity"
+        const val POLL_LOG_KEY = "poll_log_lines"
         private const val WORK_NAME = "cobf_poll_followed_members"
         private const val MAX_CATCHUP_PAGES = 5
+        private const val MAX_POLL_LOG_LINES = 80
 
         fun schedule(context: Context, intervalMinutes: Long = 30L) {
             val req = PeriodicWorkRequestBuilder<CobfPollWorker>(

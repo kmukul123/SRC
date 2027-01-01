@@ -37,11 +37,14 @@ import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -178,6 +181,8 @@ internal fun CobfReaderApp(
     }
     val loggingEnabled by logger.enabledFlow.collectAsState()
     val logEntries by logger.entriesFlow.collectAsState()
+    val errorCount = logEntries.count { it.level == LogLevel.ERROR }
+    var showErrorsOnly by remember { mutableStateOf(false) }
     val tts = remember { WindowsTtsEngine() }
     val httpClient = remember { HttpClient(OkHttp) }
 
@@ -402,7 +407,13 @@ internal fun CobfReaderApp(
                             AppTab.IGNORED -> Icons.Default.VisibilityOff
                             AppTab.SETTINGS -> Icons.Default.Settings
                         }
-                        Icon(icon, contentDescription = tab.label)
+                        if (tab == AppTab.SETTINGS && errorCount > 0) {
+                            BadgedBox(badge = { Badge { Text(errorCount.toString()) } }) {
+                                Icon(icon, contentDescription = tab.label)
+                            }
+                        } else {
+                            Icon(icon, contentDescription = tab.label)
+                        }
                     },
                     label = { Text(tab.label, maxLines = 1) },
                 )
@@ -677,18 +688,29 @@ internal fun CobfReaderApp(
                                 )
                             }
                         }
+                        val visibleLogs = if (showErrorsOnly) {
+                            logEntries.filter { it.level == LogLevel.ERROR || it.level == LogLevel.WARN }
+                        } else {
+                            logEntries
+                        }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(
-                                "Logs (${logEntries.size})",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
+                            FilterChip(
+                                selected = !showErrorsOnly,
+                                onClick = { showErrorsOnly = false },
+                                label = { Text("All (${logEntries.size})") },
                             )
+                            FilterChip(
+                                selected = showErrorsOnly,
+                                onClick = { showErrorsOnly = true },
+                                label = { Text("Errors ($errorCount)") },
+                            )
+                            Spacer(Modifier.weight(1f))
                             TextButton(onClick = { logger.clear() }) {
-                                Text("Clear logs")
+                                Text("Clear")
                             }
                         }
                         LazyColumn(
@@ -700,18 +722,28 @@ internal fun CobfReaderApp(
                                 .padding(8.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            items(logEntries.asReversed()) { entry ->
-                                val levelColor = when (entry.level) {
-                                    LogLevel.ERROR -> Color(0xFFF87171)
-                                    LogLevel.WARN -> Color(0xFFFBBF24)
-                                    LogLevel.INFO -> MaterialTheme.colorScheme.primary
-                                    LogLevel.DEBUG -> MaterialTheme.colorScheme.onSurfaceVariant
+                            if (visibleLogs.isEmpty()) {
+                                item {
+                                    Text(
+                                        if (showErrorsOnly) "No errors or warnings recorded." else "No logs recorded.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
                                 }
-                                Text(
-                                    text = "[${entry.level}] ${entry.tag}: ${entry.message}",
-                                    color = levelColor,
-                                    style = MaterialTheme.typography.bodySmall,
-                                )
+                            } else {
+                                items(visibleLogs.asReversed()) { entry ->
+                                    val levelColor = when (entry.level) {
+                                        LogLevel.ERROR -> Color(0xFFF87171)
+                                        LogLevel.WARN -> Color(0xFFFBBF24)
+                                        LogLevel.INFO -> MaterialTheme.colorScheme.primary
+                                        LogLevel.DEBUG -> MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
+                                    Text(
+                                        text = "[${entry.level}] ${entry.tag}: ${entry.message}",
+                                        color = levelColor,
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                }
                             }
                         }
                     }

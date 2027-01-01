@@ -1,0 +1,804 @@
+package com.cobf.reader.android
+
+import android.annotation.SuppressLint
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import android.webkit.CookieManager
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.activity.compose.setContent
+import androidx.appcompat.app.AppCompatActivity
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.BookmarkBorder
+import androidx.compose.material.icons.filled.DynamicFeed
+import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.NotificationsOff
+import androidx.compose.material.icons.filled.OpenInBrowser
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.People
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
+import com.cobf.reader.auth.StoredSession
+import com.cobf.reader.domain.FeedFilter
+import com.cobf.reader.logging.AppLogger
+import com.cobf.reader.logging.LogLevel
+import com.cobf.reader.model.ActivityItem
+import com.cobf.reader.model.FollowNotifyPref
+import com.cobf.reader.model.FollowedMember
+import com.cobf.reader.model.IgnoredThreadPref
+import com.cobf.reader.model.LocalSyncState
+import com.cobf.reader.model.SavedPostEntry
+import com.cobf.reader.model.TopicPage
+import com.cobf.reader.model.TopicPost
+import com.cobf.reader.network.CobfClient
+import com.cobf.reader.tts.SpeechTextFormatter
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.okhttp.OkHttp
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+
+private val HighContrastSlateDark = darkColorScheme(
+    primary = Color(0xFF60A5FA),
+    onPrimary = Color(0xFF0B1220),
+    primaryContainer = Color(0xFF1E3A5F),
+    onPrimaryContainer = Color(0xFFF1F5F9),
+    secondary = Color(0xFF93C5FD),
+    onSecondary = Color(0xFF0B1220),
+    secondaryContainer = Color(0xFF25354F),
+    onSecondaryContainer = Color(0xFFE2E8F0),
+    background = Color(0xFF0F141E),
+    onBackground = Color(0xFFF8FAFC),
+    surface = Color(0xFF131926),
+    onSurface = Color(0xFFF8FAFC),
+    surfaceVariant = Color(0xFF1E2636),
+    onSurfaceVariant = Color(0xFFDDE3EE),
+    surfaceContainerLowest = Color(0xFF0B1019),
+    surfaceContainerLow = Color(0xFF131926),
+    surfaceContainer = Color(0xFF182030),
+    surfaceContainerHigh = Color(0xFF1E2636),
+    surfaceContainerHighest = Color(0xFF263145),
+    outline = Color(0xFF475569),
+    outlineVariant = Color(0xFF334155),
+)
+
+private enum class MobileTab(val label: String) {
+    FOLLOWING("Following"),
+    ALL("All"),
+    SAVED("Saved"),
+    MEMBERS("Members"),
+    SETTINGS("Settings"),
+}
+
+class MainActivity : AppCompatActivity() {
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        CobfPollWorker.schedule(this, intervalMinutes = 30L)
+        setContent {
+            MaterialTheme(colorScheme = HighContrastSlateDark) {
+                Surface(modifier = Modifier.fillMaxSize()) {
+                    CobfAndroidApp(activity = this)
+                }
+            }
+        }
+    }
+
+    fun authenticateWithBiometric(onSuccess: () -> Unit, onFallback: () -> Unit) {
+        val manager = BiometricManager.from(this)
+        val canAuth = manager.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG)
+        if (canAuth != BiometricManager.BIOMETRIC_SUCCESS) {
+            onFallback()
+            return
+        }
+        val executor = ContextCompat.getMainExecutor(this)
+        val prompt = BiometricPrompt(
+            this,
+            executor,
+            object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    onSuccess()
+                }
+            },
+        )
+        val info = BiometricPrompt.PromptInfo.Builder()
+            .setTitle("Unlock COBF Session")
+            .setSubtitle("Use your fingerprint to decrypt your saved COBF login")
+            .setNegativeButtonText("Cancel")
+            .build()
+        prompt.authenticate(info)
+    }
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+private fun CobfAndroidApp(activity: MainActivity) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val stateStore = remember { AndroidLocalStateStore(context) }
+    val credentialStore = remember { AndroidKeystoreCredentialStore(context) }
+    val logger = remember {
+        AppLogger(initialEnabled = true, clock = { System.currentTimeMillis() }).also {
+            it.i("App", "COBF Android started (logging enabled by default)")
+        }
+    }
+    val loggingEnabled by logger.enabledFlow.collectAsState()
+    val logEntries by logger.entriesFlow.collectAsState()
+    val errorCount = logEntries.count { it.level == LogLevel.ERROR }
+    val tts = remember { AndroidTtsEngine(context) }
+    val httpClient = remember { HttpClient(OkHttp) }
+
+    var syncState by remember { mutableStateOf(stateStore.load()) }
+    var session by remember { mutableStateOf<StoredSession?>(null) }
+    var showWebLogin by remember { mutableStateOf(false) }
+    var demoMode by remember { mutableStateOf(false) }
+    var loggedIn by remember { mutableStateOf(false) }
+
+    var activeTab by remember { mutableStateOf(MobileTab.FOLLOWING) }
+    var streamItems by remember { mutableStateOf<List<ActivityItem>>(emptyList()) }
+    var followedMembers by remember { mutableStateOf<List<FollowedMember>>(emptyList()) }
+    var csrfKey by remember { mutableStateOf<String?>(null) }
+    var openTopic by remember { mutableStateOf<TopicPage?>(null) }
+    var openTopicUrl by remember { mutableStateOf<String?>(null) }
+    var isLoading by remember { mutableStateOf(false) }
+    var statusMessage by remember { mutableStateOf<String?>(null) }
+    var showErrorsOnly by remember { mutableStateOf(false) }
+
+    var ttsPlaying by remember { mutableStateOf(false) }
+    var ttsIndex by remember { mutableIntStateOf(-1) }
+    var ttsJob by remember { mutableStateOf<Job?>(null) }
+
+    val client = remember(session?.cookieHeader) {
+        CobfClient(
+            httpClient = httpClient,
+            cookieHeaderProvider = { session?.cookieHeader },
+        )
+    }
+
+    fun persist(next: LocalSyncState) {
+        syncState = next
+        stateStore.save(next)
+    }
+
+    fun stopTts() {
+        ttsJob?.cancel()
+        ttsJob = null
+        tts.stop()
+        ttsPlaying = false
+        ttsIndex = -1
+    }
+
+    fun startTtsFrom(index: Int, posts: List<TopicPost>) {
+        if (posts.isEmpty()) return
+        stopTts()
+        logger.i("TTS", "Starting read-aloud at post ${index + 1}/${posts.size}")
+        ttsPlaying = true
+        ttsJob = scope.launch {
+            var i = index.coerceIn(0, posts.lastIndex)
+            while (i < posts.size) {
+                ttsIndex = i
+                val text = SpeechTextFormatter.formatForSpeech(posts[i], includeQuotes = false)
+                if (!tts.speak(text)) break
+                i++
+            }
+            ttsPlaying = false
+            ttsIndex = -1
+        }
+    }
+
+    fun loadStream(tab: MobileTab) {
+        if (demoMode) return
+        val url = when (tab) {
+            MobileTab.FOLLOWING -> CobfClient.MEMBERS_I_FOLLOW_URL
+            MobileTab.ALL -> CobfClient.ALL_ACTIVITY_URL
+            else -> return
+        }
+        scope.launch {
+            isLoading = true
+            runCatching {
+                val page = client.fetchStream(url)
+                streamItems = page.items
+                csrfKey = page.csrfKey
+                statusMessage = "Loaded ${page.items.size} items"
+                logger.i("Net", "Loaded ${page.items.size} items from ${tab.label}")
+            }.onFailure { err ->
+                statusMessage = "Load failed: ${err.message}"
+                logger.e("Net", "Failed to load ${tab.label}", err)
+            }
+            isLoading = false
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            stopTts()
+            tts.shutdown()
+            httpClient.close()
+        }
+    }
+
+    if (showWebLogin) {
+        Scaffold(
+            topBar = {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    TextButton(onClick = { showWebLogin = false }) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        Spacer(Modifier.width(4.dp))
+                        Text("Back")
+                    }
+                    Button(onClick = {
+                        val cookies = CookieManager.getInstance().getCookie(CobfClient.BASE_FORUM_URL).orEmpty()
+                        if (cookies.isNotBlank()) {
+                            val stored = StoredSession(
+                                cookieHeader = cookies,
+                                savedAtEpochMs = System.currentTimeMillis(),
+                            )
+                            credentialStore.saveSession(stored)
+                            session = stored
+                            showWebLogin = false
+                            loggedIn = true
+                            demoMode = false
+                            activeTab = MobileTab.FOLLOWING
+                            logger.i("Auth", "Captured and encrypted COBF session via Keystore")
+                            scope.launch {
+                                isLoading = true
+                                runCatching {
+                                    val stream = client.fetchStream(CobfClient.MEMBERS_I_FOLLOW_URL)
+                                    streamItems = stream.items
+                                    csrfKey = stream.csrfKey
+                                    followedMembers = client.fetchFollowedMembers()
+                                    statusMessage = "Loaded ${stream.items.size} items · ${followedMembers.size} followed members"
+                                }.onFailure { err ->
+                                    logger.e("Net", "Post-login load failed", err)
+                                    statusMessage = "Post-login load failed: ${err.message}"
+                                }
+                                isLoading = false
+                            }
+                        } else {
+                            logger.w("Auth", "No COBF session cookies detected yet")
+                        }
+                    }) {
+                        Text("Done — Save Session")
+                    }
+                }
+            },
+        ) { padding ->
+            AndroidView(
+                modifier = Modifier.fillMaxSize().padding(padding),
+                factory = { ctx ->
+                    WebView(ctx).apply {
+                        settings.javaScriptEnabled = true
+                        settings.domStorageEnabled = true
+                        CookieManager.getInstance().setAcceptCookie(true)
+                        webViewClient = WebViewClient()
+                        loadUrl("${CobfClient.BASE_FORUM_URL}login/")
+                    }
+                },
+            )
+        }
+        return
+    }
+
+    if (!loggedIn) {
+        Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("COBF Reader", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                    Text(
+                        "Sign in on thecobf.com to capture your session encrypted with Android Keystore & fingerprint unlock.",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Button(
+                        onClick = { showWebLogin = true },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Sign in to COBF")
+                    }
+                    if (credentialStore.loadSession() != null) {
+                        OutlinedButton(
+                            onClick = {
+                                val unlock = {
+                                    val saved = credentialStore.loadSession()
+                                    if (saved != null) {
+                                        session = saved
+                                        loggedIn = true
+                                        logger.i("Auth", "Unlocked saved session with biometric/keystore")
+                                        loadStream(MobileTab.FOLLOWING)
+                                    }
+                                }
+                                activity.authenticateWithBiometric(onSuccess = unlock, onFallback = unlock)
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("Unlock Saved Session (Fingerprint)")
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            demoMode = true
+                            loggedIn = true
+                            streamItems = listOf(
+                                ActivityItem(
+                                    commentId = "720077",
+                                    topicId = "14738",
+                                    title = "BOC - Boston Omaha Corporation",
+                                    url = "https://thecobf.com/forum/topic/14738-boc-boston-omaha-corporation/?do=findComment&comment=720077",
+                                    isUnread = true,
+                                    authorName = "ValueHunter",
+                                    authorId = "2",
+                                    forumName = "Investment Ideas",
+                                    snippet = "Updated sum-of-the-parts valuation after Q3 results.",
+                                    timestampUnix = 1798755900L,
+                                    replyCount = 812,
+                                ),
+                            )
+                            followedMembers = listOf(
+                                FollowedMember("1", "PremFan", "https://thecobf.com/forum/profile/1-premfan/", notifyFrequency = "Immediate notification"),
+                                FollowedMember("2", "ValueHunter", "https://thecobf.com/forum/profile/2-valuehunter/", notifyFrequency = "No notifications"),
+                            )
+                            logger.i("Demo", "Opened Android Demo Mode")
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Open Demo Mode")
+                    }
+                }
+            }
+        }
+        return
+    }
+
+    // Full-screen Thread View (mobile single-pane flow)
+    val topic = openTopic
+    if (topic != null) {
+        Scaffold(
+            topBar = {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(onClick = {
+                        stopTts()
+                        openTopic = null
+                    }) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text(topic.title, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("Page ${topic.currentPage}/${topic.totalPages}", style = MaterialTheme.typography.labelSmall)
+                    }
+                    openTopicUrl?.let { url ->
+                        IconButton(onClick = {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                        }) {
+                            Icon(Icons.Default.OpenInBrowser, contentDescription = "Open in browser")
+                        }
+                    }
+                }
+            },
+            bottomBar = {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        if (ttsIndex in topic.posts.indices) {
+                            "${topic.posts[ttsIndex].authorName} (${ttsIndex + 1}/${topic.posts.size})"
+                        } else {
+                            "Read aloud"
+                        },
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                    Row {
+                        IconButton(onClick = { startTtsFrom((ttsIndex - 1).coerceAtLeast(0), topic.posts) }) {
+                            Icon(Icons.Default.SkipPrevious, contentDescription = "Previous")
+                        }
+                        IconButton(onClick = {
+                            if (ttsPlaying) stopTts()
+                            else startTtsFrom(if (ttsIndex >= 0) ttsIndex else 0, topic.posts)
+                        }) {
+                            Icon(
+                                if (ttsPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                contentDescription = "Play/Pause",
+                            )
+                        }
+                        IconButton(onClick = { startTtsFrom((ttsIndex + 1).coerceAtMost(topic.posts.lastIndex), topic.posts) }) {
+                            Icon(Icons.Default.SkipNext, contentDescription = "Next")
+                        }
+                        IconButton(onClick = { stopTts() }) {
+                            Icon(Icons.Default.Stop, contentDescription = "Stop")
+                        }
+                    }
+                }
+            },
+        ) { padding ->
+            LazyColumn(
+                modifier = Modifier.fillMaxSize().padding(padding).padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                itemsIndexed(topic.posts, key = { _, p -> p.commentId }) { idx, post ->
+                    val isSaved = syncState.savedPosts[post.commentId]?.isDeleted == false
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(
+                            containerColor = if (idx == ttsIndex) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerHigh
+                            },
+                        ),
+                    ) {
+                        Column(Modifier.padding(12.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(post.authorName, fontWeight = FontWeight.Bold)
+                                Row {
+                                    IconButton(onClick = { startTtsFrom(idx, topic.posts) }) {
+                                        Icon(Icons.Default.PlayArrow, contentDescription = "Read from here")
+                                    }
+                                    IconButton(onClick = {
+                                        val now = System.currentTimeMillis()
+                                        val entry = SavedPostEntry(
+                                            commentId = post.commentId,
+                                            topicId = topic.topicId,
+                                            title = topic.title,
+                                            authorName = post.authorName,
+                                            excerpt = post.bodyPlainText.take(400),
+                                            url = post.permalink ?: openTopicUrl.orEmpty(),
+                                            savedAt = now,
+                                            updatedAt = now,
+                                            isDeleted = isSaved,
+                                        )
+                                        persist(syncState.copy(savedPosts = syncState.savedPosts + (post.commentId to entry)))
+                                    }) {
+                                        Icon(
+                                            if (isSaved) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
+                                            contentDescription = "Save post",
+                                        )
+                                    }
+                                }
+                            }
+                            Text(post.bodyPlainText)
+                        }
+                    }
+                }
+            }
+        }
+        return
+    }
+
+    Scaffold(
+        bottomBar = {
+            NavigationBar {
+                MobileTab.entries.forEach { tab ->
+                    NavigationBarItem(
+                        selected = activeTab == tab,
+                        onClick = {
+                            activeTab = tab
+                            if (tab == MobileTab.FOLLOWING || tab == MobileTab.ALL) loadStream(tab)
+                        },
+                        icon = {
+                            val icon = when (tab) {
+                                MobileTab.FOLLOWING -> Icons.Default.People
+                                MobileTab.ALL -> Icons.Default.DynamicFeed
+                                MobileTab.SAVED -> Icons.Default.Bookmark
+                                MobileTab.MEMBERS -> Icons.Default.Group
+                                MobileTab.SETTINGS -> Icons.Default.Settings
+                            }
+                            if (tab == MobileTab.SETTINGS && errorCount > 0) {
+                                BadgedBox(badge = { Badge { Text(errorCount.toString()) } }) {
+                                    Icon(icon, contentDescription = tab.label)
+                                }
+                            } else {
+                                Icon(icon, contentDescription = tab.label)
+                            }
+                        },
+                        label = { Text(tab.label, maxLines = 1) },
+                    )
+                }
+            }
+        },
+    ) { padding ->
+        Column(modifier = Modifier.fillMaxSize().padding(padding).padding(12.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(activeTab.label, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (isLoading) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                    IconButton(onClick = { loadStream(activeTab) }) {
+                        Icon(Icons.Default.Refresh, contentDescription = "Refresh")
+                    }
+                    IconButton(onClick = {
+                        stopTts()
+                        if (!demoMode) credentialStore.clearSession()
+                        session = null
+                        loggedIn = false
+                        demoMode = false
+                    }) {
+                        Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = "Sign out")
+                    }
+                }
+            }
+            statusMessage?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+                Spacer(Modifier.height(6.dp))
+            }
+
+            when (activeTab) {
+                MobileTab.FOLLOWING, MobileTab.ALL -> {
+                    val visible = FeedFilter.hideIgnored(streamItems, syncState)
+                    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(visible, key = { it.commentId }) { item ->
+                            Card(
+                                modifier = Modifier.fillMaxWidth().clickable {
+                                    openTopicUrl = item.url
+                                    if (demoMode) {
+                                        openTopic = TopicPage(
+                                            topicId = item.topicId,
+                                            title = item.title,
+                                            currentPage = 1,
+                                            totalPages = 1,
+                                            posts = listOf(
+                                                TopicPost(
+                                                    commentId = item.commentId,
+                                                    authorName = item.authorName,
+                                                    bodyHtml = "<p>${item.snippet}</p>",
+                                                    bodyPlainText = item.snippet,
+                                                ),
+                                            ),
+                                        )
+                                    } else {
+                                        scope.launch {
+                                            runCatching { openTopic = client.fetchTopicPage(item.url) }
+                                                .onFailure { logger.e("Net", "Failed to open topic", it) }
+                                        }
+                                    }
+                                },
+                            ) {
+                                Column(Modifier.padding(12.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                            if (item.isUnread) {
+                                                Box(Modifier.size(8.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary))
+                                                Spacer(Modifier.width(6.dp))
+                                            }
+                                            Text(item.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                        IconButton(onClick = {
+                                            persist(
+                                                syncState.copy(
+                                                    ignoredThreads = syncState.ignoredThreads + (
+                                                        item.topicId to IgnoredThreadPref(item.topicId, item.title, System.currentTimeMillis())
+                                                        ),
+                                                ),
+                                            )
+                                        }) {
+                                            Icon(Icons.Default.VisibilityOff, contentDescription = "Ignore")
+                                        }
+                                    }
+                                    Text("${item.authorName} · ${item.forumName.orEmpty()}", style = MaterialTheme.typography.labelSmall)
+                                    if (item.snippet.isNotBlank()) {
+                                        Spacer(Modifier.height(4.dp))
+                                        Text(item.snippet, style = MaterialTheme.typography.bodySmall, maxLines = 2)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                MobileTab.SAVED -> {
+                    val saved = syncState.savedPosts.values.filterNot { it.isDeleted }
+                    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(saved, key = { it.commentId }) { entry ->
+                            Card(modifier = Modifier.fillMaxWidth()) {
+                                Column(Modifier.padding(12.dp)) {
+                                    Text(entry.title, fontWeight = FontWeight.SemiBold)
+                                    Text(entry.authorName, style = MaterialTheme.typography.labelSmall)
+                                    Text(entry.excerpt, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                MobileTab.MEMBERS -> {
+                    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(followedMembers, key = { it.memberId }) { member ->
+                            val pref = syncState.followedMembers[member.memberId]
+                            val enabled = pref?.let { !it.isDeleted && it.enabledInApp } ?: false
+                            val notify = pref?.let { !it.isDeleted && it.notify } ?: false
+                            Card(modifier = Modifier.fillMaxWidth()) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Checkbox(
+                                            checked = enabled,
+                                            onCheckedChange = { checked ->
+                                                persist(
+                                                    syncState.copy(
+                                                        followedMembers = syncState.followedMembers + (
+                                                            member.memberId to FollowNotifyPref(
+                                                                id = member.memberId,
+                                                                displayName = member.name,
+                                                                enabledInApp = checked,
+                                                                notify = if (checked) notify else false,
+                                                                updatedAt = System.currentTimeMillis(),
+                                                                isDeleted = !checked,
+                                                            )
+                                                            ),
+                                                    ),
+                                                )
+                                            },
+                                        )
+                                        Text(member.name, fontWeight = FontWeight.SemiBold)
+                                    }
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(
+                                            if (notify) Icons.Default.Notifications else Icons.Default.NotificationsOff,
+                                            contentDescription = "Notifications",
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                        Switch(
+                                            checked = notify,
+                                            enabled = enabled,
+                                            onCheckedChange = { on ->
+                                                persist(
+                                                    syncState.copy(
+                                                        followedMembers = syncState.followedMembers + (
+                                                            member.memberId to FollowNotifyPref(
+                                                                id = member.memberId,
+                                                                displayName = member.name,
+                                                                enabledInApp = true,
+                                                                notify = on,
+                                                                updatedAt = System.currentTimeMillis(),
+                                                            )
+                                                            ),
+                                                    ),
+                                                )
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                MobileTab.SETTINGS -> {
+                    val visibleLogs = if (showErrorsOnly) {
+                        logEntries.filter { it.level == LogLevel.ERROR || it.level == LogLevel.WARN }
+                    } else {
+                        logEntries
+                    }
+                    Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Card(modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text("Enable app logging", fontWeight = FontWeight.SemiBold)
+                                Switch(checked = loggingEnabled, onCheckedChange = { logger.enabled = it })
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            FilterChip(selected = !showErrorsOnly, onClick = { showErrorsOnly = false }, label = { Text("All (${logEntries.size})") })
+                            FilterChip(selected = showErrorsOnly, onClick = { showErrorsOnly = true }, label = { Text("Errors ($errorCount)") })
+                            Spacer(Modifier.weight(1f))
+                            TextButton(onClick = { logger.clear() }) { Text("Clear") }
+                        }
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(MaterialTheme.colorScheme.surfaceContainerLowest)
+                                .padding(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            items(visibleLogs.asReversed()) { entry ->
+                                val color = when (entry.level) {
+                                    LogLevel.ERROR -> Color(0xFFF87171)
+                                    LogLevel.WARN -> Color(0xFFFBBF24)
+                                    LogLevel.INFO -> MaterialTheme.colorScheme.primary
+                                    LogLevel.DEBUG -> MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                                Text("[${entry.level}] ${entry.tag}: ${entry.message}", color = color, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

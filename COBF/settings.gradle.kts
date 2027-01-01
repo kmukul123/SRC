@@ -18,3 +18,4 @@ rootProject.name = "cobf-reader"
 
 include(":shared")
 include(":desktopApp")
+include(":androidApp")

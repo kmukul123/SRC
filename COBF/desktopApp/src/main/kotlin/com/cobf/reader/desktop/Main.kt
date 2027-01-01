@@ -53,6 +53,7 @@ import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -93,6 +94,7 @@ import com.cobf.reader.network.CobfClient
 import com.cobf.reader.sync.LocalFolderSyncTransport
 import com.cobf.reader.sync.SyncEngine
 import com.cobf.reader.tts.SpeechTextFormatter
+import com.cobf.reader.tts.TtsPauseSettings
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
 import kotlinx.coroutines.Job
@@ -172,6 +174,12 @@ internal fun CobfReaderApp(
     val cache = remember { if (initialDemoMode) null else DesktopCacheProvider.open() }
     val credentialStore = remember { WindowsDpapiCredentialStore() }
     var syncFolderPath by remember { mutableStateOf(cache?.getMeta("sync_folder_path").orEmpty()) }
+    var commaPauseMs by remember {
+        mutableIntStateOf(cache?.getMeta("tts_comma_pause_ms")?.toIntOrNull() ?: 250)
+    }
+    var sentencePauseMs by remember {
+        mutableIntStateOf(cache?.getMeta("tts_sentence_pause_ms")?.toIntOrNull() ?: 550)
+    }
     val logger = remember {
         AppLogger(
             initialEnabled = true,
@@ -260,7 +268,13 @@ internal fun CobfReaderApp(
             while (i < posts.size) {
                 ttsIndex = i
                 val speech = SpeechTextFormatter.formatForSpeech(posts[i], includeQuotes = false)
-                val completed = tts.speak(speech)
+                val completed = tts.speak(
+                    text = speech,
+                    pauseSettings = TtsPauseSettings(
+                        commaPauseMs = commaPauseMs,
+                        sentencePauseMs = sentencePauseMs,
+                    ),
+                )
                 if (!completed) break
                 i++
             }
@@ -766,6 +780,40 @@ internal fun CobfReaderApp(
                                         Text("Clear Cache")
                                     }
                                 }
+                            }
+                        }
+                        Card(modifier = Modifier.fillMaxWidth()) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text("Read aloud pauses (TTS)", fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    "Comma pause: ${commaPauseMs} ms",
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                                Slider(
+                                    value = commaPauseMs.toFloat(),
+                                    onValueChange = {
+                                        val v = (it.toInt() / 50) * 50
+                                        commaPauseMs = v
+                                        cache?.setMeta("tts_comma_pause_ms", v.toString())
+                                    },
+                                    valueRange = 0f..1000f,
+                                )
+                                Text(
+                                    "Sentence pause: ${sentencePauseMs} ms",
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                                Slider(
+                                    value = sentencePauseMs.toFloat(),
+                                    onValueChange = {
+                                        val v = (it.toInt() / 50) * 50
+                                        sentencePauseMs = v
+                                        cache?.setMeta("tts_sentence_pause_ms", v.toString())
+                                    },
+                                    valueRange = 0f..2000f,
+                                )
                             }
                         }
                         Card(modifier = Modifier.fillMaxWidth()) {

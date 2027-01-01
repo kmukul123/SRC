@@ -33,4 +33,22 @@ class SpeechTextFormatterTest {
         assertTrue(speech.contains("Quoting Bob: What about valuation? End quote."))
         assertTrue(speech.contains("Check link for details."))
     }
+
+    @Test
+    fun splitsPauseSegmentsAndBuildsSsmlWithConfiguredPauses() {
+        val settings = TtsPauseSettings(commaPauseMs = 300, sentencePauseMs = 700)
+        val segments = SpeechTextFormatter.toPauseSegments("First, second. Third!", settings)
+        assertEquals(
+            listOf(
+                SpeechSegment("First,", pauseAfterMs = 300),
+                SpeechSegment("second.", pauseAfterMs = 700),
+                SpeechSegment("Third!", pauseAfterMs = 700),
+            ),
+            segments,
+        )
+
+        val ssml = SpeechTextFormatter.toSsml("A & B, ok.", settings)
+        assertTrue(ssml.contains("A &amp; B,<break time=\"300ms\"/>"))
+        assertTrue(ssml.contains("ok.<break time=\"700ms\"/>"))
+    }
 }

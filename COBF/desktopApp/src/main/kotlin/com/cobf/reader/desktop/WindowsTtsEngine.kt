@@ -1,29 +1,32 @@
 package com.cobf.reader.desktop
 
+import com.cobf.reader.tts.SpeechTextFormatter
+import com.cobf.reader.tts.TtsPauseSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
  * Offline Windows Text-to-Speech using built-in `System.Speech.Synthesis.SpeechSynthesizer`.
- * Zero external API keys or cloud costs.
+ * Uses SSML `<break time="...ms"/>` so comma and sentence pauses are honored natively.
  */
 class WindowsTtsEngine {
     @Volatile
     private var currentProcess: Process? = null
 
-    /**
-     * Speaks [text] at [rate] (-10..10 SAPI scale, 0 = normal) and suspends until finished or stopped.
-     */
-    suspend fun speak(text: String, rate: Int = 0): Boolean = withContext(Dispatchers.IO) {
+    suspend fun speak(
+        text: String,
+        rate: Int = 0,
+        pauseSettings: TtsPauseSettings = TtsPauseSettings(),
+    ): Boolean = withContext(Dispatchers.IO) {
         stop()
-        val escaped = text
+        val ssml = SpeechTextFormatter.toSsml(text, pauseSettings)
             .replace("'", "''")
             .replace("\r", " ")
             .replace("\n", " ")
         val script = "Add-Type -AssemblyName System.Speech; " +
             "\$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; " +
             "\$s.Rate = $rate; " +
-            "\$s.Speak('$escaped');"
+            "\$s.SpeakSsml('$ssml');"
 
         val process = ProcessBuilder(
             "powershell.exe",

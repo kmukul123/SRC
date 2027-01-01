@@ -363,7 +363,7 @@ private fun CobfAndroidApp(activity: MainActivity) {
             streamItems = updated
             statusMessage = "Loaded ${updated.size} items..."
             if (isIncremental && next.items.any { it.commentId in cachedIds }) break
-            oldest = next.minOfOrNull { it.timestampUnix }
+            oldest = next.oldestTimestamp
             if (!next.hasMore) break
         }
         return cache.getActivityItems(streamKey, limit = 500L) to key

@@ -1,0 +1,127 @@
+-- Local-only offline cache database (`cobf_cache.db`).
+-- NEVER synced to Google Drive; safe to wipe/rebuild anytime without losing user preferences or bookmarks.
+
+CREATE TABLE activity_items (
+    stream_key TEXT NOT NULL,
+    comment_id TEXT NOT NULL,
+    topic_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    url TEXT NOT NULL,
+    unread_url TEXT,
+    is_unread INTEGER NOT NULL DEFAULT 0,
+    author_name TEXT NOT NULL,
+    author_url TEXT,
+    author_id TEXT,
+    author_avatar_url TEXT,
+    forum_name TEXT,
+    forum_url TEXT,
+    snippet TEXT NOT NULL DEFAULT '',
+    timestamp_unix INTEGER NOT NULL,
+    timestamp_iso TEXT,
+    reply_count INTEGER,
+    tags_csv TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (stream_key, comment_id)
+);
+
+CREATE INDEX idx_activity_items_stream_ts
+ON activity_items (stream_key, timestamp_unix DESC);
+
+CREATE TABLE topic_pages (
+    topic_id TEXT NOT NULL PRIMARY KEY,
+    title TEXT NOT NULL,
+    current_page INTEGER NOT NULL,
+    total_pages INTEGER NOT NULL,
+    is_following INTEGER NOT NULL DEFAULT 0,
+    follow_id TEXT,
+    fetched_at_epoch_ms INTEGER NOT NULL
+);
+
+CREATE TABLE topic_posts (
+    comment_id TEXT NOT NULL PRIMARY KEY,
+    topic_id TEXT NOT NULL,
+    page_number INTEGER NOT NULL,
+    author_name TEXT NOT NULL,
+    author_url TEXT,
+    author_avatar_url TEXT,
+    timestamp_iso TEXT,
+    permalink TEXT,
+    body_html TEXT NOT NULL,
+    body_plain_text TEXT NOT NULL,
+    quotes_json TEXT NOT NULL DEFAULT '[]',
+    position_index INTEGER NOT NULL
+);
+
+CREATE INDEX idx_topic_posts_topic_page
+ON topic_posts (topic_id, page_number, position_index);
+
+CREATE TABLE notified_comments (
+    comment_id TEXT NOT NULL PRIMARY KEY,
+    topic_id TEXT NOT NULL,
+    notified_at_epoch_ms INTEGER NOT NULL
+);
+
+CREATE TABLE cache_meta (
+    meta_key TEXT NOT NULL PRIMARY KEY,
+    meta_value TEXT NOT NULL
+);
+
+upsertActivityItem:
+INSERT OR REPLACE INTO activity_items (
+    stream_key, comment_id, topic_id, title, url, unread_url, is_unread,
+    author_name, author_url, author_id, author_avatar_url,
+    forum_name, forum_url, snippet, timestamp_unix, timestamp_iso,
+    reply_count, tags_csv
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+selectActivityByStream:
+SELECT * FROM activity_items
+WHERE stream_key = ?
+ORDER BY timestamp_unix DESC
+LIMIT ?;
+
+clearActivityForStream:
+DELETE FROM activity_items WHERE stream_key = ?;
+
+upsertTopicPage:
+INSERT OR REPLACE INTO topic_pages (
+    topic_id, title, current_page, total_pages, is_following, follow_id, fetched_at_epoch_ms
+) VALUES (?, ?, ?, ?, ?, ?, ?);
+
+selectTopicPage:
+SELECT * FROM topic_pages WHERE topic_id = ?;
+
+upsertTopicPost:
+INSERT OR REPLACE INTO topic_posts (
+    comment_id, topic_id, page_number, author_name, author_url, author_avatar_url,
+    timestamp_iso, permalink, body_html, body_plain_text, quotes_json, position_index
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+selectPostsForTopicPage:
+SELECT * FROM topic_posts
+WHERE topic_id = ? AND page_number = ?
+ORDER BY position_index ASC;
+
+markCommentNotified:
+INSERT OR IGNORE INTO notified_comments (comment_id, topic_id, notified_at_epoch_ms)
+VALUES (?, ?, ?);
+
+selectAllNotifiedCommentIds:
+SELECT comment_id FROM notified_comments;
+
+upsertMeta:
+INSERT OR REPLACE INTO cache_meta (meta_key, meta_value) VALUES (?, ?);
+
+selectMeta:
+SELECT meta_value FROM cache_meta WHERE meta_key = ?;
+
+clearAllActivityItems:
+DELETE FROM activity_items;
+
+clearAllTopicPages:
+DELETE FROM topic_pages;
+
+clearAllTopicPosts:
+DELETE FROM topic_posts;
+
+clearAllCacheMeta:
+DELETE FROM cache_meta;

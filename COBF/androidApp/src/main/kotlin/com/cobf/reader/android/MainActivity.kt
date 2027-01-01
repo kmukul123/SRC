@@ -21,8 +21,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -316,6 +319,7 @@ private fun CobfAndroidApp(activity: MainActivity) {
     if (showWebLogin) {
         var autoCompleted by remember { mutableStateOf(false) }
         Scaffold(
+            modifier = Modifier.fillMaxSize().safeDrawingPadding(),
             topBar = {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(8.dp),
@@ -373,7 +377,10 @@ private fun CobfAndroidApp(activity: MainActivity) {
     }
 
     if (!loggedIn) {
-        Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+        Box(
+            modifier = Modifier.fillMaxSize().safeDrawingPadding().padding(24.dp),
+            contentAlignment = Alignment.Center,
+        ) {
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("COBF Reader", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
@@ -447,7 +454,10 @@ private fun CobfAndroidApp(activity: MainActivity) {
         Scaffold(
             topBar = {
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     IconButton(onClick = {
@@ -474,6 +484,7 @@ private fun CobfAndroidApp(activity: MainActivity) {
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                        .navigationBarsPadding()
                         .padding(horizontal = 12.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -568,8 +579,9 @@ private fun CobfAndroidApp(activity: MainActivity) {
     }
 
     Scaffold(
+        modifier = Modifier.fillMaxSize().statusBarsPadding(),
         bottomBar = {
-            NavigationBar {
+            NavigationBar(modifier = Modifier.navigationBarsPadding()) {
                 MobileTab.entries.forEach { tab ->
                     NavigationBarItem(
                         selected = activeTab == tab,

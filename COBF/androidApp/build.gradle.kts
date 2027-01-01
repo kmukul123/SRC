@@ -24,9 +24,9 @@ android {
         signingConfigs {
             getByName("debug") {
                 storeFile = file(fixedKeystorePath)
-                storePassword = System.getenv("COBF_DEBUG_KEYSTORE_PASS") ?: "android"
-                keyAlias = System.getenv("COBF_DEBUG_KEY_ALIAS") ?: "androiddebugkey"
-                keyPassword = System.getenv("COBF_DEBUG_KEY_PASS") ?: "android"
+                storePassword = System.getenv("COBF_DEBUG_KEYSTORE_PASS")?.ifBlank { null } ?: "android"
+                keyAlias = System.getenv("COBF_DEBUG_KEY_ALIAS")?.ifBlank { null } ?: "androiddebugkey"
+                keyPassword = System.getenv("COBF_DEBUG_KEY_PASS")?.ifBlank { null } ?: "android"
             }
         }
     }

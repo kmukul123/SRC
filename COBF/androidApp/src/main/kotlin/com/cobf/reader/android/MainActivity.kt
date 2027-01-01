@@ -923,9 +923,24 @@ private fun CobfAndroidApp(activity: MainActivity) {
                                             ),
                                         )
                                     } else {
+                                        val cachedTopic = cache.getTopicPage(item.topicId, 1)
+                                        if (cachedTopic != null) {
+                                            openTopic = cachedTopic
+                                        }
                                         scope.launch {
-                                            runCatching { openTopic = client.fetchTopicPage(item.url) }
-                                                .onFailure { logger.e("Net", "Failed to open topic", it) }
+                                            runCatching {
+                                                val fresh = client.fetchTopicPage(item.url)
+                                                openTopic = fresh
+                                                cache.saveTopicPage(fresh, System.currentTimeMillis())
+                                                logger.i("Cache", "Loaded and cached topic ${fresh.topicId} (${fresh.posts.size} posts)")
+                                            }.onFailure { err ->
+                                                if (cachedTopic != null) {
+                                                    statusMessage = "Offline — showing cached thread"
+                                                    logger.w("Cache", "Using cached topic ${item.topicId} after network error")
+                                                } else {
+                                                    logger.e("Net", "Failed to open topic", err)
+                                                }
+                                            }
                                         }
                                     }
                                 },

@@ -267,6 +267,7 @@ private fun CobfAndroidApp(activity: MainActivity) {
     var isLoading by remember { mutableStateOf(false) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
     var showErrorsOnly by remember { mutableStateOf(false) }
+    val feedSnackbar = remember { SnackbarHostState() }
 
     var ttsPlaying by remember { mutableStateOf(false) }
     var ttsIndex by remember { mutableIntStateOf(-1) }
@@ -418,19 +419,27 @@ private fun CobfAndroidApp(activity: MainActivity) {
         }
         scope.launch {
             isLoading = true
+            statusMessage = "Refreshing from COBF..."
             runCatching {
                 val (items, key) = fetchInitialBatch(url, streamKey = streamKey, targetCount = 100)
                 streamItems = items
                 csrfKey = key
-                statusMessage = "Loaded ${items.size} items"
-                logger.i("Net", "Loaded and cached ${items.size} items from ${tab.label}")
+                val topicCount = FeedFilter.groupByTopic(FeedFilter.hideIgnored(items, syncState)).size
+                val summary = "Refreshed · ${items.size} cached replies ($topicCount topics)"
+                statusMessage = summary
+                logger.i("Net", summary)
+                feedSnackbar.showSnackbar(summary)
             }.onFailure { err ->
                 if (cachedNow.isNotEmpty()) {
-                    statusMessage = "Offline — showing ${cachedNow.size} cached items"
-                    logger.w("Cache", "Using ${cachedNow.size} cached items after network error")
+                    val msg = "Offline — showing ${cachedNow.size} cached replies"
+                    statusMessage = msg
+                    logger.w("Cache", msg)
+                    feedSnackbar.showSnackbar(msg)
                 } else {
-                    statusMessage = "Load failed: ${err.message}"
+                    val msg = "Refresh failed: ${err.message}"
+                    statusMessage = msg
                     logger.e("Net", "Failed to load ${tab.label}", err)
+                    feedSnackbar.showSnackbar(msg)
                 }
             }
             isLoading = false
@@ -1158,6 +1167,7 @@ private fun CobfAndroidApp(activity: MainActivity) {
 
     Scaffold(
         modifier = Modifier.fillMaxSize().statusBarsPadding(),
+        snackbarHost = { SnackbarHost(feedSnackbar) },
         bottomBar = {
             NavigationBar(modifier = Modifier.navigationBarsPadding()) {
                 MobileTab.entries.forEach { tab ->

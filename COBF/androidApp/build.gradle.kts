@@ -9,12 +9,26 @@ android {
     namespace = "com.cobf.reader.android"
     compileSdk = libs.versions.android.compile.sdk.get().toInt()
 
+    val ciRunNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()
+    val fixedKeystorePath = System.getenv("COBF_DEBUG_KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
+
     defaultConfig {
         applicationId = "com.cobf.reader.android"
         minSdk = libs.versions.android.min.sdk.get().toInt()
         targetSdk = libs.versions.android.target.sdk.get().toInt()
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = ciRunNumber ?: 1
+        versionName = "1.0.${ciRunNumber ?: 0}"
+    }
+
+    if (fixedKeystorePath != null && file(fixedKeystorePath).exists()) {
+        signingConfigs {
+            getByName("debug") {
+                storeFile = file(fixedKeystorePath)
+                storePassword = System.getenv("COBF_DEBUG_KEYSTORE_PASS") ?: "android"
+                keyAlias = System.getenv("COBF_DEBUG_KEY_ALIAS") ?: "androiddebugkey"
+                keyPassword = System.getenv("COBF_DEBUG_KEY_PASS") ?: "android"
+            }
+        }
     }
 
     buildFeatures {

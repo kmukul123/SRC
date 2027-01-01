@@ -100,7 +100,20 @@ jobs:
         with:
           gradle-version: '8.12.1'
 
+      - name: Restore fixed debug keystore (optional)
+        env:
+          KEYSTORE_B64: ${{ secrets.COBF_DEBUG_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/cobf-debug.keystore"
+            echo "COBF_DEBUG_KEYSTORE_PATH=$RUNNER_TEMP/cobf-debug.keystore" >> "$GITHUB_ENV"
+          fi
+
       - name: Build Android Debug APK
+        env:
+          COBF_DEBUG_KEYSTORE_PASS: ${{ secrets.COBF_DEBUG_KEYSTORE_PASS }}
+          COBF_DEBUG_KEY_ALIAS: ${{ secrets.COBF_DEBUG_KEY_ALIAS }}
+          COBF_DEBUG_KEY_PASS: ${{ secrets.COBF_DEBUG_KEY_PASS }}
         run: gradle :androidApp:assembleDebug --no-daemon --stacktrace
 
       - name: Upload Android APK artifact

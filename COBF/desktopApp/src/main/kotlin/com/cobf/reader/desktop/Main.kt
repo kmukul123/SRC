@@ -1,0 +1,901 @@
+package com.cobf.reader.desktop
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.BookmarkBorder
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.NotificationsOff
+import androidx.compose.material.icons.filled.OpenInBrowser
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Window
+import androidx.compose.ui.window.application
+import androidx.compose.ui.window.rememberWindowState
+import com.cobf.reader.domain.FeedFilter
+import com.cobf.reader.model.ActivityItem
+import com.cobf.reader.model.FollowNotifyPref
+import com.cobf.reader.model.FollowedMember
+import com.cobf.reader.model.IgnoredThreadPref
+import com.cobf.reader.model.LocalSyncState
+import com.cobf.reader.model.SavedPostEntry
+import com.cobf.reader.model.TopicPage
+import com.cobf.reader.model.TopicPost
+import com.cobf.reader.network.CobfClient
+import com.cobf.reader.tts.SpeechTextFormatter
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.okhttp.OkHttp
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import java.awt.Desktop
+import java.net.URI
+
+private enum class AppTab(val label: String) {
+    MEMBERS_STREAM("Following"),
+    ALL_ACTIVITY("All"),
+    SAVED("Saved"),
+    MEMBERS("Members"),
+    IGNORED("Ignored"),
+}
+
+fun main() = application {
+    Window(
+        onCloseRequest = ::exitApplication,
+        title = "COBF Reader (Preview)",
+        state = rememberWindowState(width = 1180.dp, height = 780.dp),
+    ) {
+        MaterialTheme(colorScheme = darkColorScheme()) {
+            Surface(modifier = Modifier.fillMaxSize()) {
+                CobfReaderApp()
+            }
+        }
+    }
+}
+
+@Composable
+private fun CobfReaderApp() {
+    val scope = rememberCoroutineScope()
+    val stateStore = remember { LocalFileStateStore() }
+    val tts = remember { WindowsTtsEngine() }
+    val httpClient = remember { HttpClient(OkHttp) }
+
+    var syncState by remember { mutableStateOf(stateStore.load()) }
+    var cookieHeader by remember { mutableStateOf("") }
+    var loggedIn by remember { mutableStateOf(false) }
+    var demoMode by remember { mutableStateOf(false) }
+
+    var activeTab by remember { mutableStateOf(AppTab.MEMBERS_STREAM) }
+    var streamItems by remember { mutableStateOf<List<ActivityItem>>(emptyList()) }
+    var followedMembersOnServer by remember { mutableStateOf<List<FollowedMember>>(emptyList()) }
+    var csrfKey by remember { mutableStateOf<String?>(null) }
+    var selectedItem by remember { mutableStateOf<ActivityItem?>(null) }
+    var openTopic by remember { mutableStateOf<TopicPage?>(null) }
+    var isLoading by remember { mutableStateOf(false) }
+    var statusMessage by remember { mutableStateOf<String?>(null) }
+
+    // TTS state
+    var ttsPlaying by remember { mutableStateOf(false) }
+    var ttsIndex by remember { mutableIntStateOf(-1) }
+    var ttsJob by remember { mutableStateOf<Job?>(null) }
+
+    val client = remember(cookieHeader) {
+        CobfClient(
+            httpClient = httpClient,
+            cookieHeaderProvider = { cookieHeader.trim().ifBlank { null } },
+        )
+    }
+
+    fun persist(next: LocalSyncState) {
+        syncState = next
+        stateStore.save(next)
+    }
+
+    fun stopTts() {
+        ttsJob?.cancel()
+        ttsJob = null
+        tts.stop()
+        ttsPlaying = false
+        ttsIndex = -1
+    }
+
+    fun startTtsFrom(index: Int, posts: List<TopicPost>) {
+        if (posts.isEmpty()) return
+        stopTts()
+        ttsPlaying = true
+        ttsJob = scope.launch {
+            var i = index.coerceIn(0, posts.lastIndex)
+            while (i < posts.size) {
+                ttsIndex = i
+                val speech = SpeechTextFormatter.formatForSpeech(posts[i], includeQuotes = false)
+                val completed = tts.speak(speech)
+                if (!completed) break
+                i++
+            }
+            ttsPlaying = false
+            ttsIndex = -1
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            stopTts()
+            httpClient.close()
+        }
+    }
+
+    fun loadStream(tab: AppTab) {
+        if (demoMode) {
+            streamItems = sampleItems()
+            followedMembersOnServer = sampleFollowedMembers()
+            statusMessage = "Demo mode — showing sample COBF data"
+            return
+        }
+        val url = when (tab) {
+            AppTab.MEMBERS_STREAM -> CobfClient.MEMBERS_I_FOLLOW_URL
+            AppTab.ALL_ACTIVITY -> CobfClient.ALL_ACTIVITY_URL
+            else -> return
+        }
+        scope.launch {
+            isLoading = true
+            statusMessage = null
+            runCatching {
+                val page = client.fetchStream(url)
+                streamItems = page.items
+                csrfKey = page.csrfKey
+                statusMessage = "Loaded ${page.items.size} items"
+            }.onFailure { err ->
+                statusMessage = "Error: ${err.message}"
+            }
+            isLoading = false
+        }
+    }
+
+    fun loadMore() {
+        if (demoMode) {
+            statusMessage = "No older items in demo mode"
+            return
+        }
+        val oldest = streamItems.minOfOrNull { it.timestampUnix } ?: return
+        val key = csrfKey ?: run {
+            statusMessage = "Missing csrfKey — refresh stream first"
+            return
+        }
+        val url = if (activeTab == AppTab.MEMBERS_STREAM) {
+            CobfClient.MEMBERS_I_FOLLOW_URL
+        } else {
+            CobfClient.ALL_ACTIVITY_URL
+        }
+        scope.launch {
+            isLoading = true
+            runCatching {
+                val page = client.loadMoreActivity(url, beforeTimestamp = oldest, csrfKey = key)
+                val existingIds = streamItems.map { it.commentId }.toSet()
+                streamItems = streamItems + page.items.filterNot { it.commentId in existingIds }
+                statusMessage = "Appended ${page.items.size} older items"
+            }.onFailure { err ->
+                statusMessage = "Load more failed: ${err.message}"
+            }
+            isLoading = false
+        }
+    }
+
+    fun openThread(item: ActivityItem) {
+        stopTts()
+        selectedItem = item
+        if (demoMode) {
+            openTopic = sampleTopic(item)
+            return
+        }
+        scope.launch {
+            isLoading = true
+            runCatching {
+                openTopic = client.fetchTopicPage(item.url)
+            }.onFailure { err ->
+                statusMessage = "Failed to open thread: ${err.message}"
+            }
+            isLoading = false
+        }
+    }
+
+    if (!loggedIn) {
+        LoginScreen(
+            cookieHeader = cookieHeader,
+            onCookieChange = { cookieHeader = it },
+            onSignIn = {
+                demoMode = false
+                loggedIn = true
+                activeTab = AppTab.MEMBERS_STREAM
+                scope.launch {
+                    isLoading = true
+                    runCatching {
+                        val stream = client.fetchStream(CobfClient.MEMBERS_I_FOLLOW_URL)
+                        streamItems = stream.items
+                        csrfKey = stream.csrfKey
+                        followedMembersOnServer = client.fetchFollowedMembers()
+                        statusMessage = "Loaded ${stream.items.size} items and ${followedMembersOnServer.size} followed members"
+                    }.onFailure { err ->
+                        statusMessage = "Sign-in load failed: ${err.message}"
+                    }
+                    isLoading = false
+                }
+            },
+            onUseDemo = {
+                demoMode = true
+                loggedIn = true
+                streamItems = sampleItems()
+                followedMembersOnServer = sampleFollowedMembers()
+                activeTab = AppTab.MEMBERS
+                statusMessage = "Demo mode — select followed members to track"
+            },
+        )
+        return
+    }
+
+    Row(modifier = Modifier.fillMaxSize()) {
+        NavigationRail(modifier = Modifier.fillMaxHeight()) {
+            Spacer(Modifier.height(12.dp))
+            AppTab.entries.forEach { tab ->
+                NavigationRailItem(
+                    selected = activeTab == tab,
+                    onClick = {
+                        activeTab = tab
+                        if (tab == AppTab.MEMBERS_STREAM || tab == AppTab.ALL_ACTIVITY) {
+                            loadStream(tab)
+                        }
+                    },
+                    icon = {
+                        Text(
+                            text = tab.label.take(2).uppercase(),
+                            fontWeight = FontWeight.Bold,
+                        )
+                    },
+                    label = { Text(tab.label, maxLines = 1) },
+                )
+            }
+        }
+
+        // Left pane: Feed / Saved / Followed Members / Ignored Threads
+        Column(
+            modifier = Modifier
+                .width(420.dp)
+                .fillMaxHeight()
+                .padding(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = activeTab.label,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (isLoading) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(8.dp))
+                    }
+                    IconButton(onClick = { loadStream(activeTab) }) {
+                        Icon(Icons.Default.Refresh, contentDescription = "Refresh")
+                    }
+                }
+            }
+            if (!statusMessage.isNullOrBlank()) {
+                Text(
+                    text = statusMessage!!,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.secondary,
+                    modifier = Modifier.padding(bottom = 8.dp),
+                )
+            }
+            HorizontalDivider()
+            Spacer(Modifier.height(8.dp))
+
+            when (activeTab) {
+                AppTab.MEMBERS_STREAM, AppTab.ALL_ACTIVITY -> {
+                    val visible = FeedFilter.hideIgnored(streamItems, syncState)
+                    LazyColumn(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(visible, key = { it.commentId }) { item ->
+                            ActivityCard(
+                                item = item,
+                                isSelected = selectedItem?.commentId == item.commentId,
+                                onClick = { openThread(item) },
+                                onIgnore = {
+                                    val now = System.currentTimeMillis()
+                                    val next = syncState.copy(
+                                        ignoredThreads = syncState.ignoredThreads + (
+                                            item.topicId to IgnoredThreadPref(
+                                                topicId = item.topicId,
+                                                title = item.title,
+                                                updatedAt = now,
+                                                isDeleted = false,
+                                            )
+                                            ),
+                                    )
+                                    persist(next)
+                                },
+                            )
+                        }
+                        item {
+                            OutlinedButton(
+                                onClick = { loadMore() },
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                            ) {
+                                Text("Load more activity")
+                            }
+                        }
+                    }
+                }
+
+                AppTab.SAVED -> {
+                    val saved = syncState.savedPosts.values.filterNot { it.isDeleted }
+                        .sortedByDescending { it.savedAt }
+                    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(saved, key = { it.commentId }) { entry ->
+                            Card(modifier = Modifier.fillMaxWidth()) {
+                                Column(Modifier.padding(12.dp)) {
+                                    Text(entry.title, fontWeight = FontWeight.SemiBold)
+                                    Text(entry.authorName, style = MaterialTheme.typography.labelMedium)
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(entry.excerpt, maxLines = 4, overflow = TextOverflow.Ellipsis)
+                                    Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
+                                        TextButton(onClick = { openInBrowser(entry.url) }) {
+                                            Text("Open in browser")
+                                        }
+                                        TextButton(onClick = {
+                                            val now = System.currentTimeMillis()
+                                            persist(
+                                                syncState.copy(
+                                                    savedPosts = syncState.savedPosts + (
+                                                        entry.commentId to entry.copy(isDeleted = true, updatedAt = now)
+                                                        ),
+                                                ),
+                                            )
+                                        }) {
+                                            Text("Remove")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                AppTab.MEMBERS -> {
+                    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(followedMembersOnServer, key = { it.memberId }) { member ->
+                            val pref = syncState.followedMembers[member.memberId]
+                            val enabled = pref?.let { !it.isDeleted && it.enabledInApp } ?: false
+                            val notify = pref?.let { !it.isDeleted && it.notify } ?: false
+                            Card(modifier = Modifier.fillMaxWidth()) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Checkbox(
+                                            checked = enabled,
+                                            onCheckedChange = { checked ->
+                                                val now = System.currentTimeMillis()
+                                                persist(
+                                                    syncState.copy(
+                                                        followedMembers = syncState.followedMembers + (
+                                                            member.memberId to FollowNotifyPref(
+                                                                id = member.memberId,
+                                                                displayName = member.name,
+                                                                enabledInApp = checked,
+                                                                notify = if (checked) notify else false,
+                                                                updatedAt = now,
+                                                                isDeleted = !checked,
+                                                            )
+                                                            ),
+                                                    ),
+                                                )
+                                            },
+                                        )
+                                        Column {
+                                            Text(member.name, fontWeight = FontWeight.SemiBold)
+                                            Text(
+                                                member.notifyFrequency ?: "COBF Member",
+                                                style = MaterialTheme.typography.bodySmall,
+                                            )
+                                        }
+                                    }
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(
+                                            if (notify) Icons.Default.Notifications else Icons.Default.NotificationsOff,
+                                            contentDescription = "Notifications",
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                        Spacer(Modifier.width(4.dp))
+                                        Switch(
+                                            checked = notify,
+                                            enabled = enabled,
+                                            onCheckedChange = { on ->
+                                                val now = System.currentTimeMillis()
+                                                persist(
+                                                    syncState.copy(
+                                                        followedMembers = syncState.followedMembers + (
+                                                            member.memberId to FollowNotifyPref(
+                                                                id = member.memberId,
+                                                                displayName = member.name,
+                                                                enabledInApp = true,
+                                                                notify = on,
+                                                                updatedAt = now,
+                                                            )
+                                                            ),
+                                                    ),
+                                                )
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                AppTab.IGNORED -> {
+                    val ignored = syncState.ignoredThreads.values.filterNot { it.isDeleted }
+                    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(ignored, key = { it.topicId }) { entry ->
+                            Card(modifier = Modifier.fillMaxWidth()) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(entry.title.ifBlank { "Topic ${entry.topicId}" })
+                                    TextButton(onClick = {
+                                        persist(
+                                            syncState.copy(
+                                                ignoredThreads = syncState.ignoredThreads + (
+                                                    entry.topicId to entry.copy(
+                                                        isDeleted = true,
+                                                        updatedAt = System.currentTimeMillis(),
+                                                    )
+                                                    ),
+                                            ),
+                                        )
+                                    }) {
+                                        Text("Unignore")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Divider between list & detail panes
+        Box(
+            modifier = Modifier
+                .width(1.dp)
+                .fillMaxHeight()
+                .background(MaterialTheme.colorScheme.outlineVariant),
+        )
+
+        // Right pane: Thread Reader + TTS Auto-Advance Controls
+        Column(modifier = Modifier.weight(1f).fillMaxHeight().padding(16.dp)) {
+            val topic = openTopic
+            if (topic == null) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text("Select a thread from the feed to read or listen aloud.")
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(topic.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                        Text(
+                            "Page ${topic.currentPage} of ${topic.totalPages} · ${topic.posts.size} posts",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        val topicPref = syncState.followedTopics[topic.topicId]
+                        val topicNotify = topicPref?.let { !it.isDeleted && it.notify } ?: false
+                        IconButton(onClick = {
+                            val now = System.currentTimeMillis()
+                            persist(
+                                syncState.copy(
+                                    followedTopics = syncState.followedTopics + (
+                                        topic.topicId to FollowNotifyPref(
+                                            id = topic.topicId,
+                                            displayName = topic.title,
+                                            enabledInApp = true,
+                                            notify = !topicNotify,
+                                            updatedAt = now,
+                                        )
+                                        ),
+                                ),
+                            )
+                        }) {
+                            Icon(
+                                if (topicNotify) Icons.Default.Notifications else Icons.Default.NotificationsOff,
+                                contentDescription = "Toggle thread notifications",
+                            )
+                        }
+                        selectedItem?.let { item ->
+                            IconButton(onClick = { openInBrowser(item.url) }) {
+                                Icon(Icons.Default.OpenInBrowser, contentDescription = "Open in browser")
+                            }
+                        }
+                    }
+                }
+
+                // TTS Read-Aloud Bar
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 8.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text("Read aloud:", style = MaterialTheme.typography.labelLarge)
+                    IconButton(onClick = {
+                        val prev = (ttsIndex - 1).coerceAtLeast(0)
+                        startTtsFrom(prev, topic.posts)
+                    }) {
+                        Icon(Icons.Default.SkipPrevious, contentDescription = "Previous post")
+                    }
+                    IconButton(onClick = {
+                        if (ttsPlaying) {
+                            stopTts()
+                        } else {
+                            startTtsFrom(if (ttsIndex >= 0) ttsIndex else 0, topic.posts)
+                        }
+                    }) {
+                        Icon(
+                            if (ttsPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                            contentDescription = "Play/Pause",
+                        )
+                    }
+                    IconButton(onClick = {
+                        val next = (ttsIndex + 1).coerceAtMost(topic.posts.lastIndex)
+                        startTtsFrom(next, topic.posts)
+                    }) {
+                        Icon(Icons.Default.SkipNext, contentDescription = "Next post")
+                    }
+                    IconButton(onClick = { stopTts() }) {
+                        Icon(Icons.Default.Stop, contentDescription = "Stop")
+                    }
+                    if (ttsIndex in topic.posts.indices) {
+                        Text(
+                            "Speaking ${topic.posts[ttsIndex].authorName} (${ttsIndex + 1}/${topic.posts.size})",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
+
+                LazyColumn(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    itemsIndexed(topic.posts, key = { _, p -> p.commentId }) { idx, post ->
+                        val isSaved = syncState.savedPosts[post.commentId]?.isDeleted == false
+                        val isSpeaking = idx == ttsIndex
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = CardDefaults.cardColors(
+                                containerColor = if (isSpeaking) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant
+                                },
+                            ),
+                        ) {
+                            Column(Modifier.padding(14.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column {
+                                        Text(post.authorName, fontWeight = FontWeight.Bold)
+                                        post.timestampIso?.let {
+                                            Text(it, style = MaterialTheme.typography.labelSmall)
+                                        }
+                                    }
+                                    Row {
+                                        IconButton(onClick = { startTtsFrom(idx, topic.posts) }) {
+                                            Icon(Icons.Default.PlayArrow, contentDescription = "Read from here")
+                                        }
+                                        IconButton(onClick = {
+                                            val now = System.currentTimeMillis()
+                                            val entry = SavedPostEntry(
+                                                commentId = post.commentId,
+                                                topicId = topic.topicId,
+                                                title = topic.title,
+                                                authorName = post.authorName,
+                                                excerpt = post.bodyPlainText.take(400),
+                                                url = post.permalink ?: selectedItem?.url.orEmpty(),
+                                                savedAt = now,
+                                                updatedAt = now,
+                                                isDeleted = isSaved,
+                                            )
+                                            persist(
+                                                syncState.copy(
+                                                    savedPosts = syncState.savedPosts + (post.commentId to entry),
+                                                ),
+                                            )
+                                        }) {
+                                            Icon(
+                                                if (isSaved) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
+                                                contentDescription = "Save post",
+                                            )
+                                        }
+                                    }
+                                }
+                                if (post.quotes.isNotEmpty()) {
+                                    Spacer(Modifier.height(6.dp))
+                                    post.quotes.forEach { q ->
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(bottom = 4.dp)
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(MaterialTheme.colorScheme.surface)
+                                                .padding(8.dp),
+                                        ) {
+                                            Text(
+                                                "${q.username ?: "Quote"}: ${q.bodyText}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                            )
+                                        }
+                                    }
+                                }
+                                Spacer(Modifier.height(6.dp))
+                                Text(post.bodyPlainText.ifBlank { "(No plain text)" })
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LoginScreen(
+    cookieHeader: String,
+    onCookieChange: (String) -> Unit,
+    onSignIn: () -> Unit,
+    onUseDemo: () -> Unit,
+) {
+    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Card(modifier = Modifier.width(520.dp)) {
+            Column(
+                modifier = Modifier.padding(24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text("COBF Reader", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                Text(
+                    "Read-only cross-platform reader for Corner of Berkshire and Fairfax. " +
+                        "Paste your logged-in Cookie header from thecobf.com (never committed to git), " +
+                        "or open Demo Mode to test UI, ignore/follow toggles, saved posts, and Windows TTS.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                OutlinedTextField(
+                    value = cookieHeader,
+                    onValueChange = onCookieChange,
+                    label = { Text("Cookie header (optional for demo)") },
+                    singleLine = false,
+                    maxLines = 3,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Button(onClick = onSignIn, enabled = cookieHeader.isNotBlank()) {
+                        Text("Load My COBF")
+                    }
+                    OutlinedButton(onClick = onUseDemo) {
+                        Text("Open Demo Mode")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ActivityCard(
+    item: ActivityItem,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+    onIgnore: () -> Unit,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
+        colors = CardDefaults.cardColors(
+            containerColor = if (isSelected) {
+                MaterialTheme.colorScheme.primaryContainer
+            } else {
+                MaterialTheme.colorScheme.surfaceVariant
+            },
+        ),
+    ) {
+        Column(Modifier.padding(12.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                    if (item.isUnread) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primary),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                    }
+                    Text(
+                        item.title,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                IconButton(onClick = onIgnore, modifier = Modifier.size(28.dp)) {
+                    Icon(Icons.Default.VisibilityOff, contentDescription = "Ignore thread", modifier = Modifier.size(16.dp))
+                }
+            }
+            Text(
+                buildString {
+                    append(item.authorName)
+                    if (!item.forumName.isNullOrBlank()) append(" · ${item.forumName}")
+                    if (item.replyCount != null) append(" · ${item.replyCount} replies")
+                },
+                style = MaterialTheme.typography.labelSmall,
+            )
+            if (item.snippet.isNotBlank()) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    item.snippet,
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+private fun openInBrowser(url: String) {
+    if (url.isBlank()) return
+    runCatching {
+        if (Desktop.isDesktopSupported()) {
+            Desktop.getDesktop().browse(URI(url))
+        }
+    }
+}
+
+private fun sampleFollowedMembers() = listOf(
+    FollowedMember("1", "PremFan", "https://thecobf.com/forum/profile/1-premfan/", notifyFrequency = "Immediate notification"),
+    FollowedMember("2", "ValueHunter", "https://thecobf.com/forum/profile/2-valuehunter/", notifyFrequency = "No notifications"),
+    FollowedMember("3", "Compounder", "https://thecobf.com/forum/profile/3-compounder/", notifyFrequency = "Immediate notification"),
+)
+
+private fun sampleItems() = listOf(
+    ActivityItem(
+        commentId = "720077",
+        topicId = "14738",
+        title = "BOC - Boston Omaha Corporation",
+        url = "https://thecobf.com/forum/topic/14738-boc-boston-omaha-corporation/?do=findComment&comment=720077",
+        isUnread = true,
+        authorName = "ValueHunter",
+        authorId = "2",
+        forumName = "Investment Ideas",
+        snippet = "Updated sum-of-the-parts valuation after the Q3 billboard and broadband results.",
+        timestampUnix = 1798755900L,
+        replyCount = 812,
+    ),
+    ActivityItem(
+        commentId = "720050",
+        topicId = "10200",
+        title = "FFH - Fairfax Financial Holdings",
+        url = "https://thecobf.com/forum/topic/10200-ffh/?do=findComment&comment=720050",
+        isUnread = true,
+        authorName = "PremFan",
+        authorId = "1",
+        forumName = "Fairfax Financial",
+        snippet = "Fixed income duration and combined ratio look very solid heading into 2027.",
+        timestampUnix = 1798755714L,
+        replyCount = 2450,
+    ),
+)
+
+private fun sampleTopic(item: ActivityItem) = TopicPage(
+    topicId = item.topicId,
+    title = item.title,
+    currentPage = 1,
+    totalPages = 3,
+    isFollowing = true,
+    followId = item.topicId,
+    posts = listOf(
+        TopicPost(
+            commentId = item.commentId,
+            authorName = item.authorName,
+            timestampIso = "2027-01-01T00:10:00Z",
+            permalink = item.url,
+            bodyHtml = "<p>${item.snippet}</p>",
+            bodyPlainText = item.snippet,
+        ),
+        TopicPost(
+            commentId = "${item.commentId}_2",
+            authorName = "Compounder",
+            timestampIso = "2027-01-01T00:15:00Z",
+            permalink = item.url,
+            bodyHtml = "<p>Agreed. Capital allocation discipline has been the key differentiator here.</p>",
+            bodyPlainText = "Agreed. Capital allocation discipline has been the key differentiator here.",
+        ),
+    ),
+)

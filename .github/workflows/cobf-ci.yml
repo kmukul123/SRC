@@ -42,3 +42,37 @@ jobs:
         with:
           name: cobf-shared-test-report
           path: COBF/shared/build/reports/tests/jvmTest/
+
+  windows-build:
+    name: Build Windows Desktop App
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: COBF
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.12.1'
+
+      - name: Build Windows distributable app
+        run: gradle :desktopApp:createDistributable --no-daemon --stacktrace
+
+      - name: Package Windows ZIP artifact
+        shell: pwsh
+        run: |
+          Compress-Archive -Path "desktopApp/build/compose/binaries/main/app/*" -DestinationPath "COBF-Reader-Windows.zip" -Force
+
+      - name: Upload Windows Desktop app artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: cobf-reader-windows
+          path: COBF/COBF-Reader-Windows.zip

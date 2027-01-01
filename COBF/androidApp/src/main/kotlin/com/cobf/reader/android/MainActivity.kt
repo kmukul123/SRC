@@ -871,7 +871,68 @@ private fun CobfAndroidApp(activity: MainActivity) {
                 }
             },
         ) { padding ->
+            val threadListState = rememberLazyListState()
+            var isLoadingMorePosts by remember(topic.topicId) { mutableStateOf(false) }
+
+            fun appendNextThreadPage() {
+                if (isLoadingMorePosts || topic.currentPage >= topic.totalPages) return
+                val nextPage = topic.currentPage + 1
+                val baseUrl = (openTopicUrl ?: return)
+                    .substringBefore("?")
+                    .substringBefore("#")
+                    .replace(Regex("""/page/\d+/?$"""), "/")
+                    .trimEnd('/')
+                val targetUrl = "$baseUrl/page/$nextPage/"
+
+                val cachedNext = cache.getTopicPage(topic.topicId, nextPage)
+                if (cachedNext != null && cachedNext.posts.isNotEmpty()) {
+                    val existing = topic.posts.map { it.commentId }.toSet()
+                    val added = cachedNext.posts.filterNot { it.commentId in existing }
+                    openTopic = topic.copy(
+                        currentPage = nextPage,
+                        totalPages = maxOf(topic.totalPages, cachedNext.totalPages),
+                        posts = topic.posts + added,
+                    )
+                    logger.i("Cache", "Appended ${added.size} cached posts from page $nextPage")
+                    return
+                }
+                if (demoMode) return
+                isLoadingMorePosts = true
+                scope.launch {
+                    runCatching {
+                        val fresh = client.fetchTopicPage(targetUrl)
+                        cache.saveTopicPage(fresh, System.currentTimeMillis())
+                        val current = openTopic ?: return@runCatching
+                        if (current.topicId == fresh.topicId) {
+                            val existing = current.posts.map { it.commentId }.toSet()
+                            val added = fresh.posts.filterNot { it.commentId in existing }
+                            openTopic = current.copy(
+                                currentPage = fresh.currentPage,
+                                totalPages = maxOf(current.totalPages, fresh.totalPages),
+                                posts = current.posts + added,
+                            )
+                            logger.i("Net", "Appended ${added.size} posts from topic ${fresh.topicId} page ${fresh.currentPage}")
+                        }
+                    }.onFailure { err ->
+                        logger.e("Net", "Failed to load next thread page $nextPage", err)
+                    }
+                    isLoadingMorePosts = false
+                }
+            }
+
+            LaunchedEffect(threadListState, topic.topicId, topic.posts.size, topic.currentPage, topic.totalPages) {
+                snapshotFlow {
+                    val lastVisible = threadListState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+                    lastVisible to threadListState.layoutInfo.totalItemsCount
+                }.collect { (lastVisible, total) ->
+                    if (total > 0 && lastVisible >= total - 2 && topic.currentPage < topic.totalPages) {
+                        appendNextThreadPage()
+                    }
+                }
+            }
+
             LazyColumn(
+                state = threadListState,
                 modifier = Modifier.fillMaxSize().padding(padding).padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {

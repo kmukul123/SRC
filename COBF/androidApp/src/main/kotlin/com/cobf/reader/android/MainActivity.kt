@@ -955,6 +955,12 @@ private fun CobfAndroidApp(activity: MainActivity) {
                 }
             }
 
+            LaunchedEffect(ttsIndex, topic.topicId) {
+                if (ttsIndex in topic.posts.indices) {
+                    threadListState.animateScrollToItem(ttsIndex)
+                }
+            }
+
             LazyColumn(
                 state = threadListState,
                 modifier = Modifier.fillMaxSize().padding(padding).padding(12.dp),

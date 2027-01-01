@@ -22,10 +22,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
+import androidx.compose.material.icons.filled.DynamicFeed
+import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SkipNext
@@ -93,16 +96,24 @@ private val HighContrastDarkColors = darkColorScheme(
     onPrimaryContainer = Color(0xFFF1F5F9),
     secondary = Color(0xFF93C5FD),
     onSecondary = Color(0xFF0B1220),
+    secondaryContainer = Color(0xFF25354F),
+    onSecondaryContainer = Color(0xFFE2E8F0),
     background = Color(0xFF0F141E),
     onBackground = Color(0xFFF8FAFC),
     surface = Color(0xFF131926),
     onSurface = Color(0xFFF8FAFC),
     surfaceVariant = Color(0xFF1E2636),
     onSurfaceVariant = Color(0xFFDDE3EE),
+    surfaceContainerLowest = Color(0xFF0B1019),
+    surfaceContainerLow = Color(0xFF131926),
+    surfaceContainer = Color(0xFF182030),
+    surfaceContainerHigh = Color(0xFF1E2636),
+    surfaceContainerHighest = Color(0xFF263145),
+    outline = Color(0xFF475569),
     outlineVariant = Color(0xFF334155),
 )
 
-private enum class AppTab(val label: String) {
+internal enum class AppTab(val label: String) {
     MEMBERS_STREAM("Following"),
     ALL_ACTIVITY("All"),
     SAVED("Saved"),
@@ -110,22 +121,39 @@ private enum class AppTab(val label: String) {
     IGNORED("Ignored"),
 }
 
-fun main() = application {
-    Window(
-        onCloseRequest = ::exitApplication,
-        title = "COBF Reader (Preview)",
-        state = rememberWindowState(width = 1180.dp, height = 780.dp),
-    ) {
-        MaterialTheme(colorScheme = HighContrastDarkColors) {
-            Surface(modifier = Modifier.fillMaxSize()) {
-                CobfReaderApp()
+fun main(args: Array<String>) {
+    if ("--screenshots" in args) {
+        ScreenshotRenderer.renderAll()
+        return
+    }
+    application {
+        Window(
+            onCloseRequest = ::exitApplication,
+            title = "COBF Reader (Preview)",
+            state = rememberWindowState(width = 1180.dp, height = 780.dp),
+        ) {
+            MaterialTheme(colorScheme = HighContrastDarkColors) {
+                Surface(modifier = Modifier.fillMaxSize()) {
+                    CobfReaderApp()
+                }
             }
         }
     }
 }
 
 @Composable
-private fun CobfReaderApp() {
+internal fun CobfReaderTheme(content: @Composable () -> Unit) {
+    MaterialTheme(colorScheme = HighContrastDarkColors) {
+        Surface(modifier = Modifier.fillMaxSize(), content = content)
+    }
+}
+
+@Composable
+internal fun CobfReaderApp(
+    initialDemoMode: Boolean = false,
+    initialTab: AppTab = AppTab.MEMBERS_STREAM,
+    initialOpenFirstTopic: Boolean = false,
+) {
     val scope = rememberCoroutineScope()
     val stateStore = remember { LocalFileStateStore() }
     val tts = remember { WindowsTtsEngine() }
@@ -133,17 +161,33 @@ private fun CobfReaderApp() {
 
     var syncState by remember { mutableStateOf(stateStore.load()) }
     var cookieHeader by remember { mutableStateOf("") }
-    var loggedIn by remember { mutableStateOf(false) }
-    var demoMode by remember { mutableStateOf(false) }
+    var loggedIn by remember { mutableStateOf(initialDemoMode) }
+    var demoMode by remember { mutableStateOf(initialDemoMode) }
 
-    var activeTab by remember { mutableStateOf(AppTab.MEMBERS_STREAM) }
-    var streamItems by remember { mutableStateOf<List<ActivityItem>>(emptyList()) }
-    var followedMembersOnServer by remember { mutableStateOf<List<FollowedMember>>(emptyList()) }
+    var activeTab by remember { mutableStateOf(initialTab) }
+    var streamItems by remember {
+        mutableStateOf(if (initialDemoMode) sampleItems() else emptyList())
+    }
+    var followedMembersOnServer by remember {
+        mutableStateOf(if (initialDemoMode) sampleFollowedMembers() else emptyList())
+    }
     var csrfKey by remember { mutableStateOf<String?>(null) }
-    var selectedItem by remember { mutableStateOf<ActivityItem?>(null) }
-    var openTopic by remember { mutableStateOf<TopicPage?>(null) }
+    var selectedItem by remember {
+        mutableStateOf(if (initialDemoMode && initialOpenFirstTopic) sampleItems().firstOrNull() else null)
+    }
+    var openTopic by remember {
+        mutableStateOf(
+            if (initialDemoMode && initialOpenFirstTopic) {
+                sampleItems().firstOrNull()?.let { sampleTopic(it) }
+            } else {
+                null
+            },
+        )
+    }
     var isLoading by remember { mutableStateOf(false) }
-    var statusMessage by remember { mutableStateOf<String?>(null) }
+    var statusMessage by remember {
+        mutableStateOf<String?>(if (initialDemoMode) "Demo mode — showing sample COBF data" else null)
+    }
 
     // TTS state
     var ttsPlaying by remember { mutableStateOf(false) }
@@ -316,10 +360,14 @@ private fun CobfReaderApp() {
                         }
                     },
                     icon = {
-                        Text(
-                            text = tab.label.take(2).uppercase(),
-                            fontWeight = FontWeight.Bold,
-                        )
+                        val icon = when (tab) {
+                            AppTab.MEMBERS_STREAM -> Icons.Default.People
+                            AppTab.ALL_ACTIVITY -> Icons.Default.DynamicFeed
+                            AppTab.SAVED -> Icons.Default.Bookmark
+                            AppTab.MEMBERS -> Icons.Default.Group
+                            AppTab.IGNORED -> Icons.Default.VisibilityOff
+                        }
+                        Icon(icon, contentDescription = tab.label)
                     },
                     label = { Text(tab.label, maxLines = 1) },
                 )

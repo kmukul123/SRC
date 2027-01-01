@@ -61,6 +61,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -87,6 +88,7 @@ import com.cobf.reader.model.FollowNotifyPref
 import com.cobf.reader.model.FollowedMember
 import com.cobf.reader.model.IgnoredThreadPref
 import com.cobf.reader.model.LocalSyncState
+import com.cobf.reader.model.ReadWatermark
 import com.cobf.reader.model.SavedPostEntry
 import com.cobf.reader.model.TopicPage
 import com.cobf.reader.model.TopicPost
@@ -276,6 +278,22 @@ internal fun CobfReaderApp(
                     ),
                 )
                 if (!completed) break
+                openTopic?.let { topic ->
+                    val currentPost = posts[i]
+                    val prevWm = syncState.readWatermarks[topic.topicId]
+                    val newTs = maxOf(prevWm?.lastReadTimestampUnix ?: 0L, System.currentTimeMillis() / 1000L)
+                    persist(
+                        syncState.copy(
+                            readWatermarks = syncState.readWatermarks + (
+                                topic.topicId to ReadWatermark(
+                                    topicId = topic.topicId,
+                                    lastReadCommentId = currentPost.commentId,
+                                    lastReadTimestampUnix = newTs,
+                                )
+                                ),
+                        ),
+                    )
+                }
                 i++
             }
             ttsPlaying = false
@@ -358,6 +376,16 @@ internal fun CobfReaderApp(
         }
     }
 
+    // Background 15-minute auto-poll while logged in on Windows (skipped in demo mode).
+    LaunchedEffect(loggedIn, demoMode, cookieHeader) {
+        if (!loggedIn || demoMode || cookieHeader.isBlank()) return@LaunchedEffect
+        while (true) {
+            kotlinx.coroutines.delay(15L * 60L * 1000L)
+            logger.d("Poll", "Running 15-minute background refresh")
+            loadStream(activeTab)
+        }
+    }
+
     fun openThread(item: ActivityItem) {
         stopTts()
         selectedItem = item
@@ -368,9 +396,33 @@ internal fun CobfReaderApp(
         scope.launch {
             isLoading = true
             runCatching {
-                openTopic = client.fetchTopicPage(item.url)
+                val page = client.fetchTopicPage(item.url)
+                openTopic = page
+                cache?.saveTopicPage(page, System.currentTimeMillis())
+                val prevWm = syncState.readWatermarks[item.topicId]
+                val nextTs = maxOf(prevWm?.lastReadTimestampUnix ?: 0L, item.timestampUnix)
+                persist(
+                    syncState.copy(
+                        readWatermarks = syncState.readWatermarks + (
+                            item.topicId to ReadWatermark(
+                                topicId = item.topicId,
+                                lastReadCommentId = page.posts.lastOrNull()?.commentId ?: item.commentId,
+                                lastReadTimestampUnix = nextTs,
+                            )
+                            ),
+                    ),
+                )
+                logger.i("Cache", "Opened and cached topic ${page.topicId} (${page.posts.size} posts)")
             }.onFailure { err ->
-                statusMessage = "Failed to open thread: ${err.message}"
+                val cached = cache?.getTopicPage(item.topicId, 1)
+                if (cached != null) {
+                    openTopic = cached
+                    statusMessage = "Offline — showing cached thread"
+                    logger.w("Cache", "Loaded cached topic ${item.topicId}")
+                } else {
+                    statusMessage = "Failed to open thread: ${err.message}"
+                    logger.e("Net", "Failed to open topic ${item.topicId}", err)
+                }
             }
             isLoading = false
         }
@@ -555,8 +607,10 @@ internal fun CobfReaderApp(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         items(visible, key = { it.commentId }) { item ->
+                            val isUnread = FeedFilter.isEffectivelyUnread(item, syncState)
                             ActivityCard(
                                 item = item,
+                                isUnread = isUnread,
                                 isSelected = selectedItem?.commentId == item.commentId,
                                 onClick = { openThread(item) },
                                 onIgnore = {
@@ -1017,9 +1071,35 @@ internal fun CobfReaderApp(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
+                    val lastReadId = syncState.readWatermarks[topic.topicId]?.lastReadCommentId
+                    val lastReadIdx = if (lastReadId != null) {
+                        topic.posts.indexOfFirst { it.commentId == lastReadId }
+                    } else {
+                        -1
+                    }
                     itemsIndexed(topic.posts, key = { _, p -> p.commentId }) { idx, post ->
                         val isSaved = syncState.savedPosts[post.commentId]?.isDeleted == false
                         val isSpeaking = idx == ttsIndex
+                        val isFirstUnread = (lastReadIdx >= 0 && idx == lastReadIdx + 1) ||
+                            (demoMode && idx == 1 && lastReadIdx < 0)
+                        val isUnreadPost = (lastReadIdx >= 0 && idx > lastReadIdx) ||
+                            (demoMode && idx == 1 && lastReadIdx < 0)
+                        if (isFirstUnread) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                HorizontalDivider(modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.primary)
+                                Text(
+                                    "Unread messages",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                HorizontalDivider(modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.primary)
+                            }
+                        }
                         Card(
                             modifier = Modifier.fillMaxWidth(),
                             colors = CardDefaults.cardColors(
@@ -1037,7 +1117,18 @@ internal fun CobfReaderApp(
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Column {
-                                        Text(post.authorName, fontWeight = FontWeight.Bold)
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            if (isUnreadPost) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(7.dp)
+                                                        .clip(CircleShape)
+                                                        .background(MaterialTheme.colorScheme.primary),
+                                                )
+                                                Spacer(Modifier.width(6.dp))
+                                            }
+                                            Text(post.authorName, fontWeight = FontWeight.Bold)
+                                        }
                                         post.timestampIso?.let {
                                             Text(it, style = MaterialTheme.typography.labelSmall)
                                         }
@@ -1164,6 +1255,7 @@ private fun LoginScreen(
 @Composable
 private fun ActivityCard(
     item: ActivityItem,
+    isUnread: Boolean,
     isSelected: Boolean,
     onClick: () -> Unit,
     onIgnore: () -> Unit,
@@ -1185,7 +1277,7 @@ private fun ActivityCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                    if (item.isUnread) {
+                    if (isUnread) {
                         Box(
                             modifier = Modifier
                                 .size(8.dp)
@@ -1196,7 +1288,12 @@ private fun ActivityCard(
                     }
                     Text(
                         item.title,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = if (isUnread) FontWeight.Bold else FontWeight.Normal,
+                        color = if (isUnread) {
+                            MaterialTheme.colorScheme.onSurface
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
+                        },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -1260,7 +1357,7 @@ private fun sampleItems() = listOf(
         topicId = "10200",
         title = "FFH - Fairfax Financial Holdings",
         url = "https://thecobf.com/forum/topic/10200-ffh/?do=findComment&comment=720050",
-        isUnread = true,
+        isUnread = false,
         authorName = "PremFan",
         authorId = "1",
         forumName = "Fairfax Financial",

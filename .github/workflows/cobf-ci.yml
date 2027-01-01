@@ -12,6 +12,9 @@ on:
       - '.github/workflows/cobf-ci.yml'
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   shared-tests:
     name: Shared KMP Tests (Linux)
@@ -105,3 +108,13 @@ jobs:
         with:
           name: cobf-reader-android-debug
           path: COBF/androidApp/build/outputs/apk/debug/androidApp-debug.apk
+
+      - name: Publish direct-download APK to GitHub Releases
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: cobf-latest
+          name: COBF Reader (Latest Build)
+          prerelease: true
+          make_latest: "false"
+          files: COBF/androidApp/build/outputs/apk/debug/androidApp-debug.apk

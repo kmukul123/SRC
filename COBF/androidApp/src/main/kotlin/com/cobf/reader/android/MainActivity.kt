@@ -270,7 +270,15 @@ private fun CobfAndroidApp(activity: MainActivity) {
     var ttsSpeed by remember {
         mutableStateOf(cache.getMeta("tts_speed")?.toFloatOrNull() ?: 1.0f)
     }
+    var selectedVoiceName by remember {
+        mutableStateOf(cache.getMeta("tts_voice_name"))
+    }
+    var showVoicePicker by remember { mutableStateOf(false) }
     var pendingIgnoreItem by remember { mutableStateOf<ActivityItem?>(null) }
+
+    LaunchedEffect(selectedVoiceName) {
+        tts.setPreferredVoice(selectedVoiceName)
+    }
 
     val client = remember(session?.cookieHeader) {
         CobfClient(
@@ -648,6 +656,90 @@ private fun CobfAndroidApp(activity: MainActivity) {
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Text("Open Demo Mode")
+                        }
+                    }
+                }
+            }
+        }
+        return
+    }
+
+    // Full-screen Voice Picker (opened from Settings)
+    if (showVoicePicker) {
+        val voices = remember(showVoicePicker) { tts.listEnglishVoices() }
+        Scaffold(
+            modifier = Modifier.fillMaxSize().safeDrawingPadding(),
+            topBar = {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(onClick = {
+                        stopTts()
+                        showVoicePicker = false
+                    }) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                    Text("Choose Voice", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                }
+            },
+        ) { padding ->
+            LazyColumn(
+                modifier = Modifier.fillMaxSize().padding(padding).padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (voices.isEmpty()) {
+                    item {
+                        Text(
+                            "No English voices reported yet. Make sure Speech Services by Google is installed on your phone, then reopen this screen.",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                } else {
+                    items(voices, key = { it.name }) { voice ->
+                        val isSelected = voice.name == selectedVoiceName
+                        Card(
+                            modifier = Modifier.fillMaxWidth().clickable {
+                                selectedVoiceName = voice.name
+                                cache.setMeta("tts_voice_name", voice.name)
+                                tts.setPreferredVoice(voice.name)
+                                logger.i("TTS", "Selected voice: ${voice.name}")
+                            },
+                            colors = CardDefaults.cardColors(
+                                containerColor = if (isSelected) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerHigh
+                                },
+                            ),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        voice.name,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        "${voice.localeLabel} · ${if (voice.isNetwork) "Network (HD)" else "Offline"} · Q${voice.quality}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                }
+                                TextButton(onClick = {
+                                    stopTts()
+                                    tts.setPreferredVoice(voice.name)
+                                    scope.launch {
+                                        tts.speak("Hello, this is a sample of your selected COBF reading voice.", speechRate = ttsSpeed)
+                                    }
+                                }) {
+                                    Text("Test")
+                                }
+                            }
                         }
                     }
                 }
@@ -1181,6 +1273,26 @@ private fun CobfAndroidApp(activity: MainActivity) {
                         logEntries
                     }
                     Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Card(modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("Reading voice", fontWeight = FontWeight.SemiBold)
+                                    Text(
+                                        selectedVoiceName ?: "System default",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                OutlinedButton(onClick = { showVoicePicker = true }) {
+                                    Text("Choose")
+                                }
+                            }
+                        }
                         Card(modifier = Modifier.fillMaxWidth()) {
                             Row(
                                 modifier = Modifier.fillMaxWidth().padding(12.dp),

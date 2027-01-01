@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.PowerManager
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import android.speech.tts.Voice
 import com.cobf.reader.tts.SpeechTextFormatter
 import com.cobf.reader.tts.TtsPauseSettings
 import kotlinx.coroutines.delay
@@ -12,6 +13,13 @@ import java.util.Locale
 import java.util.UUID
 import kotlin.coroutines.resume
 
+data class TtsVoiceOption(
+    val name: String,
+    val localeLabel: String,
+    val isNetwork: Boolean,
+    val quality: Int,
+)
+
 /**
  * Offline Android Text-to-Speech engine wrapping [TextToSpeech] with suspendable playback
  * and configurable comma / sentence pauses via [SpeechTextFormatter.toPauseSegments].
@@ -19,6 +27,9 @@ import kotlin.coroutines.resume
 class AndroidTtsEngine(context: Context) {
     @Volatile
     private var ready = false
+
+    @Volatile
+    private var preferredVoiceName: String? = null
 
     private val appContext = context.applicationContext
     private val powerManager = appContext.getSystemService(Context.POWER_SERVICE) as PowerManager
@@ -35,7 +46,48 @@ class AndroidTtsEngine(context: Context) {
     }
 
     private fun setLanguageSafely() {
-        runCatching { tts.language = Locale.getDefault() }
+        runCatching {
+            tts.language = Locale.getDefault()
+            preferredVoiceName?.let { applyVoice(it) }
+        }
+    }
+
+    fun listEnglishVoices(): List<TtsVoiceOption> {
+        if (!ready) return emptyList()
+        return runCatching {
+            tts.voices
+                ?.filter { it.locale.language.equals("en", ignoreCase = true) }
+                ?.map { v: Voice ->
+                    TtsVoiceOption(
+                        name = v.name,
+                        localeLabel = v.locale.displayName,
+                        isNetwork = v.isNetworkConnectionRequired,
+                        quality = v.quality,
+                    )
+                }
+                ?.sortedWith(
+                    compareByDescending<TtsVoiceOption> { it.isNetwork }
+                        .thenByDescending { it.quality }
+                        .thenBy { it.name },
+                )
+                .orEmpty()
+        }.getOrDefault(emptyList())
+    }
+
+    fun setPreferredVoice(voiceName: String?) {
+        preferredVoiceName = voiceName
+        if (ready && !voiceName.isNullOrBlank()) {
+            applyVoice(voiceName)
+        }
+    }
+
+    private fun applyVoice(voiceName: String) {
+        runCatching {
+            val match = tts.voices?.firstOrNull { it.name == voiceName }
+            if (match != null) {
+                tts.voice = match
+            }
+        }
     }
 
     suspend fun speak(

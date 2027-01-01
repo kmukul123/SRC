@@ -912,35 +912,18 @@ private fun CobfAndroidApp(activity: MainActivity) {
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(followedMembers, key = { it.memberId }) { member ->
                             val pref = syncState.followedMembers[member.memberId]
-                            val enabled = pref?.let { !it.isDeleted && it.enabledInApp } ?: false
                             val notify = pref?.let { !it.isDeleted && it.notify } ?: false
                             Card(modifier = Modifier.fillMaxWidth()) {
                                 Row(
-                                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                 ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Checkbox(
-                                            checked = enabled,
-                                            onCheckedChange = { checked ->
-                                                persist(
-                                                    syncState.copy(
-                                                        followedMembers = syncState.followedMembers + (
-                                                            member.memberId to FollowNotifyPref(
-                                                                id = member.memberId,
-                                                                displayName = member.name,
-                                                                enabledInApp = checked,
-                                                                notify = if (checked) notify else false,
-                                                                updatedAt = System.currentTimeMillis(),
-                                                                isDeleted = !checked,
-                                                            )
-                                                            ),
-                                                    ),
-                                                )
-                                            },
-                                        )
+                                    Column(Modifier.weight(1f)) {
                                         Text(member.name, fontWeight = FontWeight.SemiBold)
+                                        member.notifyFrequency?.let {
+                                            Text(it, style = MaterialTheme.typography.bodySmall)
+                                        }
                                     }
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Icon(
@@ -948,9 +931,9 @@ private fun CobfAndroidApp(activity: MainActivity) {
                                             contentDescription = "Notifications",
                                             modifier = Modifier.size(18.dp),
                                         )
+                                        Spacer(Modifier.width(6.dp))
                                         Switch(
                                             checked = notify,
-                                            enabled = enabled,
                                             onCheckedChange = { on ->
                                                 persist(
                                                     syncState.copy(

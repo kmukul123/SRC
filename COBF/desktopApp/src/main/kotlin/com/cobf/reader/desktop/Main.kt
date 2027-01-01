@@ -26,6 +26,8 @@ import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.DynamicFeed
 import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.MarkEmailRead
+import androidx.compose.material.icons.filled.MarkEmailUnread
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.OpenInBrowser
@@ -422,19 +424,6 @@ internal fun CobfReaderApp(
                 val page = client.fetchTopicPage(item.url)
                 openTopic = page
                 cache?.saveTopicPage(page, System.currentTimeMillis())
-                val prevWm = syncState.readWatermarks[item.topicId]
-                val nextTs = maxOf(prevWm?.lastReadTimestampUnix ?: 0L, item.timestampUnix)
-                persist(
-                    syncState.copy(
-                        readWatermarks = syncState.readWatermarks + (
-                            item.topicId to ReadWatermark(
-                                topicId = item.topicId,
-                                lastReadCommentId = page.posts.lastOrNull()?.commentId ?: item.commentId,
-                                lastReadTimestampUnix = nextTs,
-                            )
-                            ),
-                    ),
-                )
                 logger.i("Cache", "Opened and cached topic ${page.topicId} (${page.posts.size} posts)")
             }.onFailure { err ->
                 val cached = cache?.getTopicPage(item.topicId, 1)
@@ -1242,6 +1231,30 @@ internal fun CobfReaderApp(
                                         }
                                     }
                                     Row {
+                                        IconButton(onClick = {
+                                            val newLastReadId = if (isUnreadPost) {
+                                                post.commentId
+                                            } else {
+                                                topic.posts.getOrNull(idx - 1)?.commentId
+                                            }
+                                            val updatedMap = if (newLastReadId == null) {
+                                                syncState.readWatermarks - topic.topicId
+                                            } else {
+                                                syncState.readWatermarks + (
+                                                    topic.topicId to ReadWatermark(
+                                                        topicId = topic.topicId,
+                                                        lastReadCommentId = newLastReadId,
+                                                        lastReadTimestampUnix = System.currentTimeMillis() / 1000L,
+                                                    )
+                                                    )
+                                            }
+                                            persist(syncState.copy(readWatermarks = updatedMap))
+                                        }) {
+                                            Icon(
+                                                if (isUnreadPost) Icons.Default.MarkEmailRead else Icons.Default.MarkEmailUnread,
+                                                contentDescription = if (isUnreadPost) "Mark read" else "Mark unread",
+                                            )
+                                        }
                                         IconButton(onClick = { startTtsFrom(idx, topic.posts) }) {
                                             Icon(Icons.Default.PlayArrow, contentDescription = "Read from here")
                                         }

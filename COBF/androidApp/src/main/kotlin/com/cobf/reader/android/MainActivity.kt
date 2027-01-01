@@ -40,6 +40,8 @@ import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.DynamicFeed
 import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.MarkEmailRead
+import androidx.compose.material.icons.filled.MarkEmailUnread
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.OpenInBrowser
@@ -112,6 +114,7 @@ import com.cobf.reader.model.FollowNotifyPref
 import com.cobf.reader.model.FollowedMember
 import com.cobf.reader.model.IgnoredThreadPref
 import com.cobf.reader.model.LocalSyncState
+import com.cobf.reader.model.ReadWatermark
 import com.cobf.reader.model.SavedPostEntry
 import com.cobf.reader.model.TopicPage
 import com.cobf.reader.model.TopicPost
@@ -740,8 +743,24 @@ private fun CobfAndroidApp(activity: MainActivity) {
                 modifier = Modifier.fillMaxSize().padding(padding).padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                val lastReadId = syncState.readWatermarks[topic.topicId]?.lastReadCommentId
+                val lastReadIdx = if (lastReadId != null) {
+                    topic.posts.indexOfFirst { it.commentId == lastReadId }
+                } else {
+                    -1
+                }
                 itemsIndexed(topic.posts, key = { _, p -> p.commentId }) { idx, post ->
                     val isSaved = syncState.savedPosts[post.commentId]?.isDeleted == false
+                    val isUnreadPost = lastReadIdx >= 0 && idx > lastReadIdx
+                    if (lastReadIdx >= 0 && idx == lastReadIdx + 1) {
+                        Text(
+                            "── Unread messages ──",
+                            color = MaterialTheme.colorScheme.primary,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(vertical = 2.dp),
+                        )
+                    }
                     Card(
                         modifier = Modifier.fillMaxWidth(),
                         colors = CardDefaults.cardColors(
@@ -759,12 +778,47 @@ private fun CobfAndroidApp(activity: MainActivity) {
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Column {
-                                    Text(post.authorName, fontWeight = FontWeight.Bold)
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        if (isUnreadPost) {
+                                            Box(
+                                                Modifier
+                                                    .size(7.dp)
+                                                    .clip(CircleShape)
+                                                    .background(MaterialTheme.colorScheme.primary),
+                                            )
+                                            Spacer(Modifier.width(6.dp))
+                                        }
+                                        Text(post.authorName, fontWeight = FontWeight.Bold)
+                                    }
                                     TimestampFormatter.formatCompact(post.timestampIso)?.let { ts ->
                                         Text(ts, style = MaterialTheme.typography.labelSmall)
                                     }
                                 }
                                 Row {
+                                    IconButton(onClick = {
+                                        val newLastReadId = if (isUnreadPost) {
+                                            post.commentId
+                                        } else {
+                                            topic.posts.getOrNull(idx - 1)?.commentId
+                                        }
+                                        val updatedMap = if (newLastReadId == null) {
+                                            syncState.readWatermarks - topic.topicId
+                                        } else {
+                                            syncState.readWatermarks + (
+                                                topic.topicId to ReadWatermark(
+                                                    topicId = topic.topicId,
+                                                    lastReadCommentId = newLastReadId,
+                                                    lastReadTimestampUnix = System.currentTimeMillis() / 1000L,
+                                                )
+                                                )
+                                        }
+                                        persist(syncState.copy(readWatermarks = updatedMap))
+                                    }) {
+                                        Icon(
+                                            if (isUnreadPost) Icons.Default.MarkEmailRead else Icons.Default.MarkEmailUnread,
+                                            contentDescription = if (isUnreadPost) "Mark read" else "Mark unread",
+                                        )
+                                    }
                                     IconButton(onClick = { startTtsFrom(idx, topic.posts) }) {
                                         Icon(Icons.Default.PlayArrow, contentDescription = "Read from here")
                                     }

@@ -769,7 +769,44 @@ private fun CobfAndroidApp(activity: MainActivity) {
                     }
                     Column(Modifier.weight(1f)) {
                         Text(topic.title, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text("Page ${topic.currentPage}/${topic.totalPages}", style = MaterialTheme.typography.labelSmall)
+                        Text("Page ${topic.currentPage}/${topic.totalPages} · ${topic.posts.size} posts", style = MaterialTheme.typography.labelSmall)
+                    }
+                    fun loadTopicPage(pageNumber: Int) {
+                        val baseUrl = (openTopicUrl ?: return)
+                            .substringBefore("?")
+                            .substringBefore("#")
+                            .replace(Regex("""/page/\d+/?$"""), "/")
+                            .trimEnd('/')
+                        val targetUrl = "$baseUrl/page/$pageNumber/"
+                        stopTts()
+                        val cached = cache.getTopicPage(topic.topicId, pageNumber)
+                        if (cached != null) {
+                            openTopic = cached
+                        }
+                        if (!demoMode) {
+                            scope.launch {
+                                runCatching {
+                                    val fresh = client.fetchTopicPage(targetUrl)
+                                    openTopic = fresh
+                                    cache.saveTopicPage(fresh, System.currentTimeMillis())
+                                    logger.i("Cache", "Loaded topic ${fresh.topicId} page ${fresh.currentPage}/${fresh.totalPages}")
+                                }.onFailure { err ->
+                                    if (cached == null) {
+                                        logger.e("Net", "Failed to load topic page $pageNumber", err)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (topic.totalPages > 1) {
+                        TextButton(
+                            enabled = topic.currentPage > 1,
+                            onClick = { loadTopicPage(topic.currentPage - 1) },
+                        ) { Text("Prev") }
+                        TextButton(
+                            enabled = topic.currentPage < topic.totalPages,
+                            onClick = { loadTopicPage(topic.currentPage + 1) },
+                        ) { Text("Next") }
                     }
                     openTopicUrl?.let { url ->
                         IconButton(onClick = {

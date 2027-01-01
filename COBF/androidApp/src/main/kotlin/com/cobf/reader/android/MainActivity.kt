@@ -70,6 +70,8 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -754,7 +756,9 @@ private fun CobfAndroidApp(activity: MainActivity) {
     // Full-screen Thread View (mobile single-pane flow)
     val topic = openTopic
     if (topic != null) {
+        val threadSnackbar = remember { SnackbarHostState() }
         Scaffold(
+            snackbarHost = { SnackbarHost(threadSnackbar) },
             topBar = {
                 Row(
                     modifier = Modifier
@@ -1017,6 +1021,11 @@ private fun CobfAndroidApp(activity: MainActivity) {
                                                 )
                                         }
                                         persist(syncState.copy(readWatermarks = updatedMap))
+                                        scope.launch {
+                                            threadSnackbar.showSnackbar(
+                                                if (isUnreadPost) "Marked read" else "Marked unread from here",
+                                            )
+                                        }
                                     }) {
                                         Icon(
                                             if (isUnreadPost) Icons.Default.MarkEmailRead else Icons.Default.MarkEmailUnread,
@@ -1040,10 +1049,34 @@ private fun CobfAndroidApp(activity: MainActivity) {
                                             isDeleted = isSaved,
                                         )
                                         persist(syncState.copy(savedPosts = syncState.savedPosts + (post.commentId to entry)))
+                                        scope.launch {
+                                            threadSnackbar.showSnackbar(
+                                                if (isSaved) "Removed from Saved" else "Saved for later",
+                                            )
+                                        }
                                     }) {
                                         Icon(
                                             if (isSaved) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
                                             contentDescription = "Save post",
+                                        )
+                                    }
+                                }
+                            }
+                            if (post.quotes.isNotEmpty()) {
+                                Spacer(Modifier.height(6.dp))
+                                post.quotes.forEach { q ->
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(bottom = 4.dp)
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(MaterialTheme.colorScheme.surface)
+                                            .padding(8.dp),
+                                    ) {
+                                        Text(
+                                            "Replying to ${q.username ?: "member"}: ${q.bodyText}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
                                     }
                                 }

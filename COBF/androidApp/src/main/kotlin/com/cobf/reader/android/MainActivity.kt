@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -73,7 +74,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -731,7 +734,21 @@ private fun CobfAndroidApp(activity: MainActivity) {
             when (activeTab) {
                 MobileTab.FOLLOWING, MobileTab.ALL -> {
                     val visible = FeedFilter.hideIgnored(streamItems, syncState)
-                    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val listState = rememberLazyListState()
+                    LaunchedEffect(listState, visible.size, isLoading) {
+                        snapshotFlow {
+                            val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+                            lastVisible to listState.layoutInfo.totalItemsCount
+                        }.collect { (lastVisible, total) ->
+                            if (!isLoading && total > 0 && lastVisible >= total - 3) {
+                                loadMore()
+                            }
+                        }
+                    }
+                    LazyColumn(
+                        state = listState,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
                         items(visible, key = { it.commentId }) { item ->
                             Card(
                                 modifier = Modifier.fillMaxWidth().clickable {

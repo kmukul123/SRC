@@ -448,6 +448,24 @@ private fun CobfAndroidApp(activity: MainActivity) {
     }
 
     if (!loggedIn) {
+        val hasSavedSession = remember { credentialStore.loadSession() != null }
+        val unlockSavedSession = {
+            val saved = credentialStore.loadSession()
+            if (saved != null) {
+                session = saved
+                loggedIn = true
+                logger.i("Auth", "Unlocked saved session with biometric/keystore")
+                loadStream(MobileTab.FOLLOWING)
+            }
+        }
+        LaunchedEffect(hasSavedSession) {
+            if (hasSavedSession) {
+                activity.authenticateWithBiometric(
+                    onSuccess = unlockSavedSession,
+                    onFallback = unlockSavedSession,
+                )
+            }
+        }
         Box(
             modifier = Modifier.fillMaxSize().safeDrawingPadding().padding(24.dp),
             contentAlignment = Alignment.Center,
@@ -455,63 +473,71 @@ private fun CobfAndroidApp(activity: MainActivity) {
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("COBF Reader", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-                    Text(
-                        "Sign in on thecobf.com to capture your session encrypted with Android Keystore & fingerprint unlock.",
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                    Button(
-                        onClick = { showWebLogin = true },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text("Sign in to COBF")
-                    }
-                    if (credentialStore.loadSession() != null) {
-                        OutlinedButton(
+                    if (hasSavedSession) {
+                        Text(
+                            "Use your fingerprint to unlock your saved COBF session.",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        Button(
                             onClick = {
-                                val unlock = {
-                                    val saved = credentialStore.loadSession()
-                                    if (saved != null) {
-                                        session = saved
-                                        loggedIn = true
-                                        logger.i("Auth", "Unlocked saved session with biometric/keystore")
-                                        loadStream(MobileTab.FOLLOWING)
-                                    }
-                                }
-                                activity.authenticateWithBiometric(onSuccess = unlock, onFallback = unlock)
+                                activity.authenticateWithBiometric(
+                                    onSuccess = unlockSavedSession,
+                                    onFallback = unlockSavedSession,
+                                )
                             },
                             modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Text("Unlock Saved Session (Fingerprint)")
+                            Text("Unlock with Fingerprint")
                         }
-                    }
-                    OutlinedButton(
-                        onClick = {
-                            demoMode = true
-                            loggedIn = true
-                            streamItems = listOf(
-                                ActivityItem(
-                                    commentId = "720077",
-                                    topicId = "14738",
-                                    title = "BOC - Boston Omaha Corporation",
-                                    url = "https://thecobf.com/forum/topic/14738-boc-boston-omaha-corporation/?do=findComment&comment=720077",
-                                    isUnread = true,
-                                    authorName = "ValueHunter",
-                                    authorId = "2",
-                                    forumName = "Investment Ideas",
-                                    snippet = "Updated sum-of-the-parts valuation after Q3 results.",
-                                    timestampUnix = 1798755900L,
-                                    replyCount = 812,
-                                ),
-                            )
-                            followedMembers = listOf(
-                                FollowedMember("1", "PremFan", "https://thecobf.com/forum/profile/1-premfan/", notifyFrequency = "Immediate notification"),
-                                FollowedMember("2", "ValueHunter", "https://thecobf.com/forum/profile/2-valuehunter/", notifyFrequency = "No notifications"),
-                            )
-                            logger.i("Demo", "Opened Android Demo Mode")
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text("Open Demo Mode")
+                        TextButton(
+                            onClick = {
+                                credentialStore.clearSession()
+                                showWebLogin = true
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("Sign in with a different account")
+                        }
+                    } else {
+                        Text(
+                            "Sign in on thecobf.com to capture your session encrypted with Android Keystore & fingerprint unlock.",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        Button(
+                            onClick = { showWebLogin = true },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("Sign in to COBF")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                demoMode = true
+                                loggedIn = true
+                                streamItems = listOf(
+                                    ActivityItem(
+                                        commentId = "720077",
+                                        topicId = "14738",
+                                        title = "BOC - Boston Omaha Corporation",
+                                        url = "https://thecobf.com/forum/topic/14738-boc-boston-omaha-corporation/?do=findComment&comment=720077",
+                                        isUnread = true,
+                                        authorName = "ValueHunter",
+                                        authorId = "2",
+                                        forumName = "Investment Ideas",
+                                        snippet = "Updated sum-of-the-parts valuation after Q3 results.",
+                                        timestampUnix = 1798755900L,
+                                        replyCount = 812,
+                                    ),
+                                )
+                                followedMembers = listOf(
+                                    FollowedMember("1", "PremFan", "https://thecobf.com/forum/profile/1-premfan/", notifyFrequency = "Immediate notification"),
+                                    FollowedMember("2", "ValueHunter", "https://thecobf.com/forum/profile/2-valuehunter/", notifyFrequency = "No notifications"),
+                                )
+                                logger.i("Demo", "Opened Android Demo Mode")
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("Open Demo Mode")
+                        }
                     }
                 }
             }

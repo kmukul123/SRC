@@ -352,7 +352,7 @@ private fun CobfAndroidApp(activity: MainActivity) {
     ): Pair<List<ActivityItem>, String?> {
         val existingCached = cache.getActivityItems(streamKey, limit = 500L)
         val cachedIds = existingCached.map { it.commentId }.toSet()
-        val isIncremental = existingCached.isNotEmpty()
+        val isIncremental = existingCached.size >= targetCount
 
         val first = client.fetchStream(url)
         val key = first.csrfKey

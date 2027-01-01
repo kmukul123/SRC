@@ -773,42 +773,53 @@ private fun CobfAndroidApp(activity: MainActivity) {
                         Text(topic.title, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text("Page ${topic.currentPage}/${topic.totalPages} · ${topic.posts.size} posts", style = MaterialTheme.typography.labelSmall)
                     }
-                    fun loadTopicPage(pageNumber: Int) {
-                        val baseUrl = (openTopicUrl ?: return)
-                            .substringBefore("?")
-                            .substringBefore("#")
-                            .replace(Regex("""/page/\d+/?$"""), "/")
-                            .trimEnd('/')
-                        val targetUrl = "$baseUrl/page/$pageNumber/"
+                    fun openFeedTopic(targetItem: ActivityItem) {
                         stopTts()
-                        val cached = cache.getTopicPage(topic.topicId, pageNumber)
-                        if (cached != null) {
-                            openTopic = cached
+                        openTopicUrl = targetItem.url
+                        val cachedTopic = cache.getTopicPage(targetItem.topicId, 1)
+                        if (cachedTopic != null && cachedTopic.posts.isNotEmpty()) {
+                            openTopic = cachedTopic
+                        } else {
+                            openTopic = TopicPage(
+                                topicId = targetItem.topicId,
+                                title = targetItem.title,
+                                currentPage = 1,
+                                totalPages = 1,
+                                posts = listOf(
+                                    TopicPost(
+                                        commentId = "loading_${targetItem.commentId}",
+                                        authorName = "Loading...",
+                                        bodyHtml = "<p>Fetching thread posts...</p>",
+                                        bodyPlainText = "Fetching thread posts...",
+                                    ),
+                                ),
+                            )
                         }
                         if (!demoMode) {
                             scope.launch {
                                 runCatching {
-                                    val fresh = client.fetchTopicPage(targetUrl)
+                                    val fresh = client.fetchTopicPage(targetItem.url)
                                     openTopic = fresh
                                     cache.saveTopicPage(fresh, System.currentTimeMillis())
-                                    logger.i("Cache", "Loaded topic ${fresh.topicId} page ${fresh.currentPage}/${fresh.totalPages}")
                                 }.onFailure { err ->
-                                    if (cached == null) {
-                                        logger.e("Net", "Failed to load topic page $pageNumber", err)
+                                    if (cachedTopic == null) {
+                                        logger.e("Net", "Failed to open topic ${targetItem.topicId}", err)
                                     }
                                 }
                             }
                         }
                     }
-                    if (topic.totalPages > 1) {
-                        TextButton(
-                            enabled = topic.currentPage > 1,
-                            onClick = { loadTopicPage(topic.currentPage - 1) },
-                        ) { Text("Prev") }
-                        TextButton(
-                            enabled = topic.currentPage < topic.totalPages,
-                            onClick = { loadTopicPage(topic.currentPage + 1) },
-                        ) { Text("Next") }
+                    val groupedFeed = FeedFilter.groupByTopic(FeedFilter.hideIgnored(streamItems, syncState))
+                    val currentFeedIndex = groupedFeed.indexOfFirst { it.topicId == topic.topicId }
+                    if (currentFeedIndex > 0) {
+                        TextButton(onClick = { openFeedTopic(groupedFeed[currentFeedIndex - 1]) }) {
+                            Text("Prev")
+                        }
+                    }
+                    if (currentFeedIndex in 0 until groupedFeed.lastIndex) {
+                        TextButton(onClick = { openFeedTopic(groupedFeed[currentFeedIndex + 1]) }) {
+                            Text("Next")
+                        }
                     }
                     openTopicUrl?.let { url ->
                         IconButton(onClick = {
@@ -1085,6 +1096,25 @@ private fun CobfAndroidApp(activity: MainActivity) {
                                     )
                                 }
                             }
+                        }
+                    }
+                }
+                item {
+                    Box(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (isLoadingMorePosts) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                Text("Loading next page...", style = MaterialTheme.typography.bodySmall)
+                            }
+                        } else if (topic.currentPage >= topic.totalPages) {
+                            Text(
+                                "— End of thread —",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
                     }
                 }

@@ -90,7 +90,7 @@ class LocalCacheRepository(
                     author_avatar_url = post.authorAvatarUrl,
                     timestamp_iso = post.timestampIso,
                     permalink = post.permalink,
-                    body_html = post.bodyHtml,
+                    body_html = TextCompression.compressIfBeneficial(post.bodyHtml),
                     body_plain_text = post.bodyPlainText,
                     quotes_json = json.encodeToString(post.quotes),
                     position_index = idx.toLong(),
@@ -111,7 +111,7 @@ class LocalCacheRepository(
                     authorAvatarUrl = row.author_avatar_url,
                     timestampIso = row.timestamp_iso,
                     permalink = row.permalink,
-                    bodyHtml = row.body_html,
+                    bodyHtml = TextCompression.decompressIfCompressed(row.body_html),
                     bodyPlainText = row.body_plain_text,
                     quotes = runCatching {
                         json.decodeFromString<List<PostQuote>>(row.quotes_json)

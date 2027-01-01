@@ -38,7 +38,9 @@ import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -201,6 +203,7 @@ internal fun CobfReaderApp(
     var ttsSpeed by remember {
         mutableStateOf(cache?.getMeta("tts_speed")?.toFloatOrNull() ?: 1.0f)
     }
+    var pendingIgnoreItem by remember { mutableStateOf<ActivityItem?>(null) }
     val logger = remember {
         AppLogger(
             initialEnabled = true,
@@ -660,20 +663,33 @@ internal fun CobfReaderApp(
                                 isUnread = isUnread,
                                 isSelected = selectedItem?.commentId == item.commentId,
                                 onClick = { openThread(item) },
-                                onIgnore = {
-                                    val now = System.currentTimeMillis()
-                                    val next = syncState.copy(
-                                        ignoredThreads = syncState.ignoredThreads + (
-                                            item.topicId to IgnoredThreadPref(
-                                                topicId = item.topicId,
-                                                title = item.title,
-                                                updatedAt = now,
-                                                isDeleted = false,
-                                            )
-                                            ),
-                                    )
-                                    persist(next)
+                                onPlay = {
+                                    stopTts()
+                                    selectedItem = item
+                                    if (demoMode) {
+                                        val t = sampleTopic(item)
+                                        openTopic = t
+                                        startTtsFrom(0, t.posts)
+                                    } else {
+                                        val cached = cache?.getTopicPage(item.topicId, 1)
+                                        if (cached != null) {
+                                            openTopic = cached
+                                            startTtsFrom(0, cached.posts)
+                                        } else {
+                                            scope.launch {
+                                                runCatching {
+                                                    val fresh = client.fetchTopicPage(item.url)
+                                                    openTopic = fresh
+                                                    cache?.saveTopicPage(fresh, System.currentTimeMillis())
+                                                    startTtsFrom(0, fresh.posts)
+                                                }.onFailure { err ->
+                                                    logger.e("Net", "Failed to open topic for TTS", err)
+                                                }
+                                            }
+                                        }
+                                    }
                                 },
+                                onIgnore = { pendingIgnoreItem = item },
                             )
                         }
                         item {
@@ -1331,6 +1347,38 @@ internal fun CobfReaderApp(
             }
         }
     }
+
+    pendingIgnoreItem?.let { item ->
+        AlertDialog(
+            onDismissRequest = { pendingIgnoreItem = null },
+            title = { Text("Ignore thread?") },
+            text = { Text("Hide \"${item.title}\" from your feeds and mute its notifications?") },
+            confirmButton = {
+                Button(onClick = {
+                    persist(
+                        syncState.copy(
+                            ignoredThreads = syncState.ignoredThreads + (
+                                item.topicId to IgnoredThreadPref(
+                                    topicId = item.topicId,
+                                    title = item.title,
+                                    updatedAt = System.currentTimeMillis(),
+                                    isDeleted = false,
+                                )
+                                ),
+                        ),
+                    )
+                    pendingIgnoreItem = null
+                }) {
+                    Text("Ignore")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingIgnoreItem = null }) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
 }
 
 @Composable
@@ -1399,6 +1447,7 @@ private fun ActivityCard(
     isUnread: Boolean,
     isSelected: Boolean,
     onClick: () -> Unit,
+    onPlay: () -> Unit,
     onIgnore: () -> Unit,
 ) {
     Card(
@@ -1439,8 +1488,13 @@ private fun ActivityCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                IconButton(onClick = onIgnore, modifier = Modifier.size(28.dp)) {
-                    Icon(Icons.Default.VisibilityOff, contentDescription = "Ignore thread", modifier = Modifier.size(16.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onPlay, modifier = Modifier.size(28.dp)) {
+                        Icon(Icons.Default.PlayArrow, contentDescription = "Listen", modifier = Modifier.size(16.dp))
+                    }
+                    IconButton(onClick = onIgnore, modifier = Modifier.size(28.dp)) {
+                        Icon(Icons.Default.VisibilityOff, contentDescription = "Ignore thread", modifier = Modifier.size(16.dp))
+                    }
                 }
             }
             val ts = TimestampFormatter.formatCompact(item.timestampIso)

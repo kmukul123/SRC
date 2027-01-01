@@ -52,6 +52,7 @@ import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
@@ -266,6 +267,7 @@ private fun CobfAndroidApp(activity: MainActivity) {
     var ttsSpeed by remember {
         mutableStateOf(cache.getMeta("tts_speed")?.toFloatOrNull() ?: 1.0f)
     }
+    var pendingIgnoreItem by remember { mutableStateOf<ActivityItem?>(null) }
 
     val client = remember(session?.cookieHeader) {
         CobfClient(
@@ -983,14 +985,46 @@ private fun CobfAndroidApp(activity: MainActivity) {
                                             Text(item.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         }
                                         IconButton(onClick = {
-                                            persist(
-                                                syncState.copy(
-                                                    ignoredThreads = syncState.ignoredThreads + (
-                                                        item.topicId to IgnoredThreadPref(item.topicId, item.title, System.currentTimeMillis())
+                                            openTopicUrl = item.url
+                                            if (demoMode) {
+                                                val t = TopicPage(
+                                                    topicId = item.topicId,
+                                                    title = item.title,
+                                                    currentPage = 1,
+                                                    totalPages = 1,
+                                                    posts = listOf(
+                                                        TopicPost(
+                                                            commentId = item.commentId,
+                                                            authorName = item.authorName,
+                                                            bodyHtml = "<p>${item.snippet}</p>",
+                                                            bodyPlainText = item.snippet,
                                                         ),
-                                                ),
-                                            )
+                                                    ),
+                                                )
+                                                openTopic = t
+                                                startTtsFrom(0, t.posts)
+                                            } else {
+                                                val cachedTopic = cache.getTopicPage(item.topicId, 1)
+                                                if (cachedTopic != null) {
+                                                    openTopic = cachedTopic
+                                                    startTtsFrom(0, cachedTopic.posts)
+                                                } else {
+                                                    scope.launch {
+                                                        runCatching {
+                                                            val fresh = client.fetchTopicPage(item.url)
+                                                            openTopic = fresh
+                                                            cache.saveTopicPage(fresh, System.currentTimeMillis())
+                                                            startTtsFrom(0, fresh.posts)
+                                                        }.onFailure { err ->
+                                                            logger.e("Net", "Failed to open topic for TTS", err)
+                                                        }
+                                                    }
+                                                }
+                                            }
                                         }) {
+                                            Icon(Icons.Default.PlayArrow, contentDescription = "Listen")
+                                        }
+                                        IconButton(onClick = { pendingIgnoreItem = item }) {
                                             Icon(Icons.Default.VisibilityOff, contentDescription = "Ignore")
                                         }
                                     }
@@ -1132,5 +1166,32 @@ private fun CobfAndroidApp(activity: MainActivity) {
                 }
             }
         }
+    }
+
+    pendingIgnoreItem?.let { item ->
+        AlertDialog(
+            onDismissRequest = { pendingIgnoreItem = null },
+            title = { Text("Ignore thread?") },
+            text = { Text("Hide \"${item.title}\" from your feeds and mute its notifications?") },
+            confirmButton = {
+                Button(onClick = {
+                    persist(
+                        syncState.copy(
+                            ignoredThreads = syncState.ignoredThreads + (
+                                item.topicId to IgnoredThreadPref(item.topicId, item.title, System.currentTimeMillis())
+                                ),
+                        ),
+                    )
+                    pendingIgnoreItem = null
+                }) {
+                    Text("Ignore")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingIgnoreItem = null }) {
+                    Text("Cancel")
+                }
+            },
+        )
     }
 }

@@ -23,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
+import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.DynamicFeed
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Notifications
@@ -583,6 +584,33 @@ internal fun CobfReaderApp(
                         CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                         Spacer(Modifier.width(8.dp))
                     }
+                    if (activeTab == AppTab.MEMBERS_STREAM || activeTab == AppTab.ALL_ACTIVITY) {
+                        IconButton(onClick = {
+                            if (demoMode) {
+                                statusMessage = "Demo: marked all items read"
+                                logger.i("Read", "Demo: mark site read")
+                            } else {
+                                val key = csrfKey ?: run {
+                                    statusMessage = "Missing csrfKey — refresh first"
+                                    return@IconButton
+                                }
+                                scope.launch {
+                                    runCatching {
+                                        val ok = client.markSiteRead(key)
+                                        if (ok) {
+                                            statusMessage = "Marked site read on COBF"
+                                            logger.i("Read", "Marked site read on server")
+                                            loadStream(activeTab)
+                                        }
+                                    }.onFailure { err ->
+                                        logger.e("Read", "Mark site read failed", err)
+                                    }
+                                }
+                            }
+                        }) {
+                            Icon(Icons.Default.DoneAll, contentDescription = "Mark site read")
+                        }
+                    }
                     IconButton(onClick = { loadStream(activeTab) }) {
                         Icon(Icons.Default.Refresh, contentDescription = "Refresh")
                     }
@@ -740,6 +768,23 @@ internal fun CobfReaderApp(
                                                             ),
                                                     ),
                                                 )
+                                                val key = csrfKey
+                                                if (!demoMode && key != null) {
+                                                    scope.launch {
+                                                        runCatching {
+                                                            client.followOrUpdateNotify(
+                                                                followApp = "core",
+                                                                followArea = "member",
+                                                                followId = member.memberId,
+                                                                followType = if (on) "immediate" else "none",
+                                                                csrfKey = key,
+                                                            )
+                                                            logger.i("Follow", "Synced member ${member.memberId} notify=$on to COBF")
+                                                        }.onFailure { err ->
+                                                            logger.e("Follow", "Server follow sync failed for member ${member.memberId}", err)
+                                                        }
+                                                    }
+                                                }
                                             },
                                         )
                                     }
@@ -855,6 +900,24 @@ internal fun CobfReaderApp(
                                         logger.i("Cache", "Cleared offline cache (preferences & bookmarks preserved)")
                                     }) {
                                         Text("Clear Cache")
+                                    }
+                                }
+                                if (cloudSyncEnabled) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            GoogleDriveOAuthHelper.openBrowserForDriveConnect()
+                                                .onSuccess { msg ->
+                                                    statusMessage = msg
+                                                    logger.i("Drive", msg)
+                                                }
+                                                .onFailure { err ->
+                                                    statusMessage = err.message
+                                                    logger.w("Drive", err.message ?: "Google Drive not configured")
+                                                }
+                                        },
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Text("Connect Google Drive (Browser)")
                                     }
                                 }
                             }

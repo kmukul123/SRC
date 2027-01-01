@@ -110,4 +110,23 @@ class CobfClientTest {
         assertTrue(capturedBody.contains("follow_type=none"))
         assertTrue(capturedBody.contains("csrfKey=csrf999"))
     }
+
+    @Test
+    fun markSiteReadCallsIpsMarkReadControllerWithCsrfKey() = runTest {
+        var capturedUrl = ""
+        val mockEngine = MockEngine { request ->
+            capturedUrl = request.url.toString()
+            respond(
+                content = """{"message":"OK"}""",
+                status = HttpStatusCode.OK,
+                headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+            )
+        }
+
+        val client = CobfClient(httpClient = HttpClient(mockEngine))
+        val ok = client.markSiteRead("csrfABC")
+        assertTrue(ok)
+        assertTrue(capturedUrl.contains("controller=markread"))
+        assertTrue(capturedUrl.contains("csrfKey=csrfABC"))
+    }
 }

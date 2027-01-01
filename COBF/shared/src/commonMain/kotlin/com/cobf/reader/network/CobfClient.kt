@@ -183,6 +183,18 @@ class CobfClient(
         return response.status.isSuccess()
     }
 
+    /**
+     * Marks the entire COBF site as read on the server using IPS's `markread` controller.
+     */
+    suspend fun markSiteRead(csrfKey: String): Boolean {
+        val url = "${BASE_FORUM_URL}index.php?app=core&module=system&controller=markread&csrfKey=$csrfKey"
+        val response = httpClient.get(url) {
+            applySessionHeaders(referer = ALL_ACTIVITY_URL)
+            header("X-Requested-With", "XMLHttpRequest")
+        }
+        return response.status.isSuccess()
+    }
+
     private fun io.ktor.client.request.HttpRequestBuilder.applySessionHeaders(referer: String) {
         header(HttpHeaders.Referrer, referer)
         header(HttpHeaders.UserAgent, DEFAULT_USER_AGENT)

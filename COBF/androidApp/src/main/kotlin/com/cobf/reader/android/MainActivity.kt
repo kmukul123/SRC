@@ -99,7 +99,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import app.cash.sqldelight.driver.android.AndroidSqliteDriver
 import com.cobf.reader.auth.StoredSession
+import com.cobf.reader.cache.CobfCacheDatabase
+import com.cobf.reader.cache.LocalCacheRepository
 import com.cobf.reader.domain.FeedFilter
 import com.cobf.reader.logging.AppLogger
 import com.cobf.reader.logging.LogLevel
@@ -203,6 +206,11 @@ private fun CobfAndroidApp(activity: MainActivity) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val stateStore = remember { AndroidLocalStateStore(context) }
+    val cacheHolder = remember {
+        val driver = AndroidSqliteDriver(CobfCacheDatabase.Schema, context.applicationContext, "cobf_cache.db")
+        driver to LocalCacheRepository(CobfCacheDatabase(driver))
+    }
+    val cache = cacheHolder.second
     val credentialStore = remember { AndroidKeystoreCredentialStore(context) }
     val logger = remember {
         AppLogger(initialEnabled = true, clock = { System.currentTimeMillis() }).also {
@@ -221,9 +229,20 @@ private fun CobfAndroidApp(activity: MainActivity) {
     var demoMode by remember { mutableStateOf(false) }
     var loggedIn by remember { mutableStateOf(false) }
 
+    val jsonCodec = remember { kotlinx.serialization.json.Json { ignoreUnknownKeys = true } }
     var activeTab by remember { mutableStateOf(MobileTab.FOLLOWING) }
-    var streamItems by remember { mutableStateOf<List<ActivityItem>>(emptyList()) }
-    var followedMembers by remember { mutableStateOf<List<FollowedMember>>(emptyList()) }
+    var streamItems by remember {
+        mutableStateOf(cache.getActivityItems("followed_members", limit = 500L))
+    }
+    var followedMembers by remember {
+        mutableStateOf(
+            runCatching {
+                cache.getMeta("followed_members_json")?.let {
+                    jsonCodec.decodeFromString<List<FollowedMember>>(it)
+                }
+            }.getOrNull().orEmpty(),
+        )
+    }
     var csrfKey by remember { mutableStateOf<String?>(null) }
     var openTopic by remember { mutableStateOf<TopicPage?>(null) }
     var openTopicUrl by remember { mutableStateOf<String?>(null) }
@@ -273,57 +292,116 @@ private fun CobfAndroidApp(activity: MainActivity) {
         }
     }
 
+    fun saveMembers(list: List<FollowedMember>) {
+        followedMembers = list
+        runCatching {
+            cache.setMeta(
+                "followed_members_json",
+                jsonCodec.encodeToString(kotlinx.serialization.builtins.ListSerializer(FollowedMember.serializer()), list),
+            )
+        }
+    }
+
+    fun loadFollowedMembers() {
+        if (demoMode) return
+        scope.launch {
+            isLoading = true
+            runCatching {
+                val list = client.fetchFollowedMembers()
+                saveMembers(list)
+                statusMessage = "Loaded ${list.size} followed members"
+                logger.i("Net", "Loaded and cached ${list.size} followed members")
+            }.onFailure { err ->
+                statusMessage = "Members load failed: ${err.message}"
+                logger.e("Net", "Failed to load followed members", err)
+            }
+            isLoading = false
+        }
+    }
+
     suspend fun fetchInitialBatch(
         url: String,
+        streamKey: String,
         targetCount: Int = 100,
     ): Pair<List<ActivityItem>, String?> {
+        val existingCached = cache.getActivityItems(streamKey, limit = 500L)
+        val cachedIds = existingCached.map { it.commentId }.toSet()
+        val isIncremental = existingCached.isNotEmpty()
+
         val first = client.fetchStream(url)
         val key = first.csrfKey
-        val accumulated = first.items.toMutableList()
-        val seen = accumulated.map { it.commentId }.toMutableSet()
-        streamItems = accumulated.toList()
-        csrfKey = key
-        statusMessage = "Loaded ${accumulated.size} / $targetCount items..."
+        val seen = mutableSetOf<String>()
+        val fresh = mutableListOf<ActivityItem>()
+        for (item in first.items) {
+            if (seen.add(item.commentId)) fresh.add(item)
+        }
 
-        if (key == null || !first.hasMore) {
-            return accumulated to key
+        if (fresh.isNotEmpty()) {
+            cache.saveActivityItems(streamKey, fresh)
+        }
+        val mergedInitial = cache.getActivityItems(streamKey, limit = 500L)
+        streamItems = mergedInitial
+        csrfKey = key
+
+        // If we already have cached history and hit an already-seen item, stop early (fast & gentle on Cloudflare).
+        val hitCached = isIncremental && first.items.any { it.commentId in cachedIds }
+        if (key == null || !first.hasMore || hitCached) {
+            return mergedInitial to key
         }
 
         var oldest = first.oldestTimestamp
-        while (accumulated.size < targetCount && oldest != null) {
+        while (fresh.size < targetCount && oldest != null) {
             kotlinx.coroutines.delay(200L)
             val next = runCatching {
                 client.loadMoreActivity(streamUrl = url, beforeTimestamp = oldest, csrfKey = key)
             }.getOrNull() ?: break
             val added = next.items.filter { seen.add(it.commentId) }
             if (added.isEmpty()) break
-            accumulated.addAll(added)
-            oldest = accumulated.minOfOrNull { it.timestampUnix }
-            streamItems = accumulated.toList()
-            statusMessage = "Loaded ${accumulated.size} items..."
+            fresh.addAll(added)
+            cache.saveActivityItems(streamKey, added)
+            val updated = cache.getActivityItems(streamKey, limit = 500L)
+            streamItems = updated
+            statusMessage = "Loaded ${updated.size} items..."
+            if (isIncremental && next.items.any { it.commentId in cachedIds }) break
+            oldest = next.minOfOrNull { it.timestampUnix }
             if (!next.hasMore) break
         }
-        return accumulated to key
+        return cache.getActivityItems(streamKey, limit = 500L) to key
     }
 
     fun loadStream(tab: MobileTab) {
         if (demoMode) return
+        if (tab == MobileTab.MEMBERS) {
+            loadFollowedMembers()
+            return
+        }
         val url = when (tab) {
             MobileTab.FOLLOWING -> CobfClient.MEMBERS_I_FOLLOW_URL
             MobileTab.ALL -> CobfClient.ALL_ACTIVITY_URL
             else -> return
         }
+        val streamKey = if (tab == MobileTab.FOLLOWING) "followed_members" else "all"
+        // Show cached items immediately before hitting the network.
+        val cachedNow = cache.getActivityItems(streamKey, limit = 500L)
+        if (cachedNow.isNotEmpty()) {
+            streamItems = cachedNow
+        }
         scope.launch {
             isLoading = true
             runCatching {
-                val (items, key) = fetchInitialBatch(url, targetCount = 100)
+                val (items, key) = fetchInitialBatch(url, streamKey = streamKey, targetCount = 100)
                 streamItems = items
                 csrfKey = key
                 statusMessage = "Loaded ${items.size} items"
-                logger.i("Net", "Loaded ${items.size} items from ${tab.label}")
+                logger.i("Net", "Loaded and cached ${items.size} items from ${tab.label}")
             }.onFailure { err ->
-                statusMessage = "Load failed: ${err.message}"
-                logger.e("Net", "Failed to load ${tab.label}", err)
+                if (cachedNow.isNotEmpty()) {
+                    statusMessage = "Offline — showing ${cachedNow.size} cached items"
+                    logger.w("Cache", "Using ${cachedNow.size} cached items after network error")
+                } else {
+                    statusMessage = "Load failed: ${err.message}"
+                    logger.e("Net", "Failed to load ${tab.label}", err)
+                }
             }
             isLoading = false
         }
@@ -336,6 +414,7 @@ private fun CobfAndroidApp(activity: MainActivity) {
             statusMessage = "Missing csrfKey — tap Refresh first"
             return
         }
+        val streamKey = if (activeTab == MobileTab.FOLLOWING) "followed_members" else "all"
         val url = if (activeTab == MobileTab.FOLLOWING) {
             CobfClient.MEMBERS_I_FOLLOW_URL
         } else {
@@ -345,11 +424,10 @@ private fun CobfAndroidApp(activity: MainActivity) {
             isLoading = true
             runCatching {
                 val page = client.loadMoreActivity(streamUrl = url, beforeTimestamp = oldest, csrfKey = key)
-                val existing = streamItems.map { it.commentId }.toSet()
-                val added = page.items.filterNot { it.commentId in existing }
-                streamItems = streamItems + added
-                statusMessage = "Loaded ${added.size} older items (${streamItems.size} total)"
-                logger.i("Net", "Appended ${added.size} older items from ${activeTab.label}")
+                cache.saveActivityItems(streamKey, page.items)
+                streamItems = cache.getActivityItems(streamKey, limit = 500L)
+                statusMessage = "Loaded ${page.items.size} older items (${streamItems.size} total)"
+                logger.i("Net", "Appended ${page.items.size} older items from ${activeTab.label}")
             }.onFailure { err ->
                 statusMessage = "Load more failed: ${err.message}"
                 logger.e("Net", "Load more failed", err)
@@ -363,6 +441,7 @@ private fun CobfAndroidApp(activity: MainActivity) {
             stopTts()
             tts.shutdown()
             httpClient.close()
+            cacheHolder.first.close()
         }
     }
 
@@ -381,10 +460,14 @@ private fun CobfAndroidApp(activity: MainActivity) {
         scope.launch {
             isLoading = true
             runCatching {
-                val (items, key) = fetchInitialBatch(CobfClient.MEMBERS_I_FOLLOW_URL, targetCount = 100)
+                val (items, key) = fetchInitialBatch(
+                    CobfClient.MEMBERS_I_FOLLOW_URL,
+                    streamKey = "followed_members",
+                    targetCount = 100,
+                )
                 streamItems = items
                 csrfKey = key
-                followedMembers = client.fetchFollowedMembers()
+                saveMembers(client.fetchFollowedMembers())
                 statusMessage = "Loaded ${items.size} items · ${followedMembers.size} followed members"
             }.onFailure { err ->
                 logger.e("Net", "Post-login load failed", err)
@@ -463,6 +546,9 @@ private fun CobfAndroidApp(activity: MainActivity) {
                 loggedIn = true
                 logger.i("Auth", "Unlocked saved session with biometric/keystore")
                 loadStream(MobileTab.FOLLOWING)
+                if (followedMembers.isEmpty()) {
+                    loadFollowedMembers()
+                }
             }
         }
         LaunchedEffect(hasSavedSession) {
@@ -743,7 +829,11 @@ private fun CobfAndroidApp(activity: MainActivity) {
                         selected = activeTab == tab,
                         onClick = {
                             activeTab = tab
-                            if (tab == MobileTab.FOLLOWING || tab == MobileTab.ALL) loadStream(tab)
+                            if (tab == MobileTab.FOLLOWING || tab == MobileTab.ALL) {
+                                loadStream(tab)
+                            } else if (tab == MobileTab.MEMBERS && followedMembers.isEmpty()) {
+                                loadFollowedMembers()
+                            }
                         },
                         icon = {
                             val icon = when (tab) {

@@ -85,7 +85,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -103,6 +108,7 @@ import com.cobf.reader.model.SavedPostEntry
 import com.cobf.reader.model.TopicPage
 import com.cobf.reader.model.TopicPost
 import com.cobf.reader.network.CobfClient
+import com.cobf.reader.parser.LinkifyHelper
 import com.cobf.reader.tts.SpeechTextFormatter
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
@@ -569,7 +575,28 @@ private fun CobfAndroidApp(activity: MainActivity) {
                                     }
                                 }
                             }
-                            Text(post.bodyPlainText)
+                            val linkColor = MaterialTheme.colorScheme.primary
+                            val annotated = remember(post.bodyPlainText, linkColor) {
+                                buildAnnotatedString {
+                                    append(post.bodyPlainText)
+                                    LinkifyHelper.findLinks(post.bodyPlainText).forEach { range ->
+                                        addLink(
+                                            LinkAnnotation.Url(
+                                                url = range.url,
+                                                styles = TextLinkStyles(
+                                                    style = SpanStyle(
+                                                        color = linkColor,
+                                                        textDecoration = TextDecoration.Underline,
+                                                    ),
+                                                ),
+                                            ),
+                                            start = range.start,
+                                            end = range.endExclusive,
+                                        )
+                                    }
+                                }
+                            }
+                            Text(annotated)
                         }
                     }
                 }

@@ -74,7 +74,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
@@ -94,6 +99,7 @@ import com.cobf.reader.model.SavedPostEntry
 import com.cobf.reader.model.TopicPage
 import com.cobf.reader.model.TopicPost
 import com.cobf.reader.network.CobfClient
+import com.cobf.reader.parser.LinkifyHelper
 import com.cobf.reader.sync.LocalFolderSyncTransport
 import com.cobf.reader.sync.SyncEngine
 import com.cobf.reader.tts.SpeechTextFormatter
@@ -1268,7 +1274,29 @@ internal fun CobfReaderApp(
                                     }
                                 }
                                 Spacer(Modifier.height(6.dp))
-                                Text(post.bodyPlainText.ifBlank { "(No plain text)" })
+                                val rawPostText = post.bodyPlainText.ifBlank { "(No plain text)" }
+                                val linkColor = MaterialTheme.colorScheme.primary
+                                val annotated = remember(rawPostText, linkColor) {
+                                    buildAnnotatedString {
+                                        append(rawPostText)
+                                        LinkifyHelper.findLinks(rawPostText).forEach { range ->
+                                            addLink(
+                                                LinkAnnotation.Url(
+                                                    url = range.url,
+                                                    styles = TextLinkStyles(
+                                                        style = SpanStyle(
+                                                            color = linkColor,
+                                                            textDecoration = TextDecoration.Underline,
+                                                        ),
+                                                    ),
+                                                ),
+                                                start = range.start,
+                                                end = range.endExclusive,
+                                            )
+                                        }
+                                    }
+                                }
+                                Text(annotated)
                             }
                         }
                     }

@@ -1,0 +1,29 @@
+# Private notes containing personal RSS member/key tokens (NEVER commit)
+cobf_rss_feeds_and_app_notes.md
+
+# Cloned third-party reference repositories
+references/
+
+# Local credentials / secrets / signing
+local.properties
+*.jks
+*.keystore
+google-services.json
+client_secret*.json
+
+# Gradle & build outputs
+.gradle/
+**/build/
+*.apk
+*.aab
+*.msi
+*.exe
+
+# IDE files
+.idea/
+*.iml
+.vscode/
+
+# OS files
+.DS_Store
+Thumbs.db

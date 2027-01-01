@@ -285,7 +285,36 @@ private fun CobfAndroidApp(activity: MainActivity) {
         }
     }
 
+    fun completeLoginFromCookies(cookies: String) {
+        val stored = StoredSession(
+            cookieHeader = cookies,
+            savedAtEpochMs = System.currentTimeMillis(),
+        )
+        credentialStore.saveSession(stored)
+        session = stored
+        showWebLogin = false
+        loggedIn = true
+        demoMode = false
+        activeTab = MobileTab.FOLLOWING
+        logger.i("Auth", "Captured and encrypted COBF session via Keystore")
+        scope.launch {
+            isLoading = true
+            runCatching {
+                val stream = client.fetchStream(CobfClient.MEMBERS_I_FOLLOW_URL)
+                streamItems = stream.items
+                csrfKey = stream.csrfKey
+                followedMembers = client.fetchFollowedMembers()
+                statusMessage = "Loaded ${stream.items.size} items · ${followedMembers.size} followed members"
+            }.onFailure { err ->
+                logger.e("Net", "Post-login load failed", err)
+                statusMessage = "Post-login load failed: ${err.message}"
+            }
+            isLoading = false
+        }
+    }
+
     if (showWebLogin) {
+        var autoCompleted by remember { mutableStateOf(false) }
         Scaffold(
             topBar = {
                 Row(
@@ -301,31 +330,8 @@ private fun CobfAndroidApp(activity: MainActivity) {
                     Button(onClick = {
                         val cookies = CookieManager.getInstance().getCookie(CobfClient.BASE_FORUM_URL).orEmpty()
                         if (cookies.isNotBlank()) {
-                            val stored = StoredSession(
-                                cookieHeader = cookies,
-                                savedAtEpochMs = System.currentTimeMillis(),
-                            )
-                            credentialStore.saveSession(stored)
-                            session = stored
-                            showWebLogin = false
-                            loggedIn = true
-                            demoMode = false
-                            activeTab = MobileTab.FOLLOWING
-                            logger.i("Auth", "Captured and encrypted COBF session via Keystore")
-                            scope.launch {
-                                isLoading = true
-                                runCatching {
-                                    val stream = client.fetchStream(CobfClient.MEMBERS_I_FOLLOW_URL)
-                                    streamItems = stream.items
-                                    csrfKey = stream.csrfKey
-                                    followedMembers = client.fetchFollowedMembers()
-                                    statusMessage = "Loaded ${stream.items.size} items · ${followedMembers.size} followed members"
-                                }.onFailure { err ->
-                                    logger.e("Net", "Post-login load failed", err)
-                                    statusMessage = "Post-login load failed: ${err.message}"
-                                }
-                                isLoading = false
-                            }
+                            autoCompleted = true
+                            completeLoginFromCookies(cookies)
                         } else {
                             logger.w("Auth", "No COBF session cookies detected yet")
                         }
@@ -342,7 +348,22 @@ private fun CobfAndroidApp(activity: MainActivity) {
                         settings.javaScriptEnabled = true
                         settings.domStorageEnabled = true
                         CookieManager.getInstance().setAcceptCookie(true)
-                        webViewClient = WebViewClient()
+                        webViewClient = object : WebViewClient() {
+                            override fun onPageFinished(view: WebView?, url: String?) {
+                                super.onPageFinished(view, url)
+                                if (autoCompleted || url == null) return
+                                val isForum = url.startsWith(CobfClient.BASE_FORUM_URL)
+                                val isLoginPage = url.contains("/login", ignoreCase = true)
+                                val cookies = CookieManager.getInstance()
+                                    .getCookie(CobfClient.BASE_FORUM_URL)
+                                    .orEmpty()
+                                if (isForum && !isLoginPage && cookies.contains("ips4_member_id=")) {
+                                    autoCompleted = true
+                                    logger.i("Auth", "Auto-detected COBF login redirect; saving session")
+                                    completeLoginFromCookies(cookies)
+                                }
+                            }
+                        }
                         loadUrl("${CobfClient.BASE_FORUM_URL}login/")
                     }
                 },

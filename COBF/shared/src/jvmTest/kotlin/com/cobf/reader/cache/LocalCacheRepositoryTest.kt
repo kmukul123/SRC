@@ -78,6 +78,11 @@ class LocalCacheRepositoryTest {
         assertTrue(loaded.isFollowing)
         assertEquals(1, loaded.posts.size)
         assertEquals("Bob", loaded.posts[0].quotes[0].username)
+
+        val latest = repo.getLatestCachedTopicPage("14738")
+        assertNotNull(latest)
+        assertEquals(36, latest.currentPage)
+        assertEquals(1, latest.posts.size)
     }
 
     @Test

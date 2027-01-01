@@ -1261,8 +1261,8 @@ private fun CobfAndroidApp(activity: MainActivity) {
                                             ),
                                         )
                                     } else {
-                                        val cachedTopic = cache.getTopicPage(item.topicId, 1)
-                                        if (cachedTopic != null) {
+                                        val cachedTopic = cache.getLatestCachedTopicPage(item.topicId)
+                                        if (cachedTopic != null && cachedTopic.posts.isNotEmpty()) {
                                             openTopic = cachedTopic
                                         }
                                         scope.launch {
@@ -1272,7 +1272,7 @@ private fun CobfAndroidApp(activity: MainActivity) {
                                                 cache.saveTopicPage(fresh, System.currentTimeMillis())
                                                 logger.i("Cache", "Loaded and cached topic ${fresh.topicId} (${fresh.posts.size} posts)")
                                             }.onFailure { err ->
-                                                if (cachedTopic != null) {
+                                                if (cachedTopic != null && cachedTopic.posts.isNotEmpty()) {
                                                     statusMessage = "Offline — showing cached thread"
                                                     logger.w("Cache", "Using cached topic ${item.topicId} after network error")
                                                 } else {
@@ -1283,6 +1283,7 @@ private fun CobfAndroidApp(activity: MainActivity) {
                                     }
                                 },
                             ) {
+                                val isCardUnread = FeedFilter.isEffectivelyUnread(item, syncState)
                                 Column(Modifier.padding(12.dp)) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
@@ -1290,11 +1291,21 @@ private fun CobfAndroidApp(activity: MainActivity) {
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
                                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                                            if (item.isUnread) {
+                                            if (isCardUnread) {
                                                 Box(Modifier.size(8.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary))
                                                 Spacer(Modifier.width(6.dp))
                                             }
-                                            Text(item.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text(
+                                                item.title,
+                                                fontWeight = if (isCardUnread) FontWeight.Bold else FontWeight.Normal,
+                                                color = if (isCardUnread) {
+                                                    MaterialTheme.colorScheme.onSurface
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
+                                                },
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
                                         }
                                         IconButton(onClick = {
                                             openTopicUrl = item.url
@@ -1316,7 +1327,7 @@ private fun CobfAndroidApp(activity: MainActivity) {
                                                 openTopic = t
                                                 startTtsFrom(0, t.posts)
                                             } else {
-                                                val cachedTopic = cache.getTopicPage(item.topicId, 1)
+                                                val cachedTopic = cache.getLatestCachedTopicPage(item.topicId)
                                                 if (cachedTopic != null && cachedTopic.posts.isNotEmpty()) {
                                                     openTopic = cachedTopic
                                                     startTtsFrom(0, cachedTopic.posts)

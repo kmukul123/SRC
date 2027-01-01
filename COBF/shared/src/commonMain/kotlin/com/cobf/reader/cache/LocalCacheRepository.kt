@@ -129,6 +129,15 @@ class LocalCacheRepository(
         )
     }
 
+    /**
+     * Loads the most recently cached page for [topicId] (e.g., page 36 of a 40-page thread),
+     * instead of assuming page 1 is always what's cached.
+     */
+    fun getLatestCachedTopicPage(topicId: String): TopicPage? {
+        val header = queries.selectTopicPage(topicId).executeAsOneOrNull() ?: return null
+        return getTopicPage(topicId, header.current_page.toInt())
+    }
+
     fun markCommentNotified(commentId: String, topicId: String, notifiedAtEpochMs: Long) {
         queries.markCommentNotified(commentId, topicId, notifiedAtEpochMs)
     }

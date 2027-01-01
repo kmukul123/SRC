@@ -107,6 +107,7 @@ import com.cobf.reader.network.CobfClient
 import com.cobf.reader.parser.LinkifyHelper
 import com.cobf.reader.parser.PostImagesHelper
 import com.cobf.reader.parser.TimestampFormatter
+import com.cobf.reader.parser.formatIsoLocal
 import com.cobf.reader.sync.LocalFolderSyncTransport
 import coil3.compose.AsyncImage
 import coil3.compose.LocalPlatformContext
@@ -120,6 +121,7 @@ import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 import java.awt.Desktop
 import java.io.File
 import java.net.URI
@@ -1146,13 +1148,13 @@ internal fun CobfReaderApp(
                         Icon(Icons.Default.Stop, contentDescription = "Stop")
                     }
                     TextButton(onClick = {
-                        val next = (ttsSpeed - 0.25f).coerceAtLeast(0.5f)
+                        val next = (((ttsSpeed - 0.1f) * 10f).roundToInt() / 10f).coerceAtLeast(0.5f)
                         ttsSpeed = next
                         cache?.setMeta("tts_speed", next.toString())
                     }) { Text("-") }
-                    Text("${ttsSpeed}x", style = MaterialTheme.typography.labelMedium)
+                    Text(String.format("%.1fx", ttsSpeed), style = MaterialTheme.typography.labelMedium)
                     TextButton(onClick = {
-                        val next = (ttsSpeed + 0.25f).coerceAtMost(2.5f)
+                        val next = (((ttsSpeed + 0.1f) * 10f).roundToInt() / 10f).coerceAtMost(2.5f)
                         ttsSpeed = next
                         cache?.setMeta("tts_speed", next.toString())
                     }) { Text("+") }
@@ -1226,7 +1228,7 @@ internal fun CobfReaderApp(
                                             }
                                             Text(post.authorName, fontWeight = FontWeight.Bold)
                                         }
-                                        TimestampFormatter.formatCompact(post.timestampIso)?.let { ts ->
+                                        formatIsoLocal(post.timestampIso)?.let { ts ->
                                             Text(ts, style = MaterialTheme.typography.labelSmall)
                                         }
                                     }
@@ -1510,7 +1512,7 @@ private fun ActivityCard(
                     }
                 }
             }
-            val ts = TimestampFormatter.formatCompact(item.timestampIso)
+            val ts = formatIsoLocal(item.timestampIso)
             Text(
                 buildString {
                     append(item.authorName)

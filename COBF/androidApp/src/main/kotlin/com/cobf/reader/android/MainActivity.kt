@@ -122,6 +122,7 @@ import com.cobf.reader.network.CobfClient
 import com.cobf.reader.parser.LinkifyHelper
 import com.cobf.reader.parser.PostImagesHelper
 import com.cobf.reader.parser.TimestampFormatter
+import com.cobf.reader.parser.formatIsoLocal
 import com.cobf.reader.tts.SpeechTextFormatter
 import coil3.compose.AsyncImage
 import coil3.network.NetworkHeaders
@@ -131,6 +132,7 @@ import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 private val HighContrastSlateDark = darkColorScheme(
     primary = Color(0xFF60A5FA),
@@ -837,13 +839,13 @@ private fun CobfAndroidApp(activity: MainActivity) {
                     )
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         TextButton(onClick = {
-                            val next = (ttsSpeed - 0.25f).coerceAtLeast(0.5f)
+                            val next = (((ttsSpeed - 0.1f) * 10f).roundToInt() / 10f).coerceAtLeast(0.5f)
                             ttsSpeed = next
                             cache.setMeta("tts_speed", next.toString())
                         }) { Text("-") }
-                        Text("${ttsSpeed}x", style = MaterialTheme.typography.labelMedium)
+                        Text(String.format("%.1fx", ttsSpeed), style = MaterialTheme.typography.labelMedium)
                         TextButton(onClick = {
-                            val next = (ttsSpeed + 0.25f).coerceAtMost(2.5f)
+                            val next = (((ttsSpeed + 0.1f) * 10f).roundToInt() / 10f).coerceAtMost(2.5f)
                             ttsSpeed = next
                             cache.setMeta("tts_speed", next.toString())
                         }) { Text("+") }
@@ -920,7 +922,7 @@ private fun CobfAndroidApp(activity: MainActivity) {
                                         }
                                         Text(post.authorName, fontWeight = FontWeight.Bold)
                                     }
-                                    TimestampFormatter.formatCompact(post.timestampIso)?.let { ts ->
+                                    formatIsoLocal(post.timestampIso)?.let { ts ->
                                         Text(ts, style = MaterialTheme.typography.labelSmall)
                                     }
                                 }
@@ -1189,17 +1191,38 @@ private fun CobfAndroidApp(activity: MainActivity) {
                                                 startTtsFrom(0, t.posts)
                                             } else {
                                                 val cachedTopic = cache.getTopicPage(item.topicId, 1)
-                                                if (cachedTopic != null) {
+                                                if (cachedTopic != null && cachedTopic.posts.isNotEmpty()) {
                                                     openTopic = cachedTopic
                                                     startTtsFrom(0, cachedTopic.posts)
                                                 } else {
+                                                    // Show a clear loading card immediately instead of a blank screen.
+                                                    openTopic = TopicPage(
+                                                        topicId = item.topicId,
+                                                        title = item.title,
+                                                        currentPage = 1,
+                                                        totalPages = 1,
+                                                        posts = listOf(
+                                                            TopicPost(
+                                                                commentId = "loading_${item.commentId}",
+                                                                authorName = "Loading...",
+                                                                bodyHtml = "<p>Fetching thread posts...</p>",
+                                                                bodyPlainText = "Fetching thread posts...",
+                                                            ),
+                                                        ),
+                                                    )
                                                     scope.launch {
                                                         runCatching {
                                                             val fresh = client.fetchTopicPage(item.url)
-                                                            openTopic = fresh
-                                                            cache.saveTopicPage(fresh, System.currentTimeMillis())
-                                                            startTtsFrom(0, fresh.posts)
+                                                            if (fresh.posts.isNotEmpty()) {
+                                                                openTopic = fresh
+                                                                cache.saveTopicPage(fresh, System.currentTimeMillis())
+                                                                startTtsFrom(0, fresh.posts)
+                                                            } else {
+                                                                statusMessage = "No posts found in thread"
+                                                                logger.w("Net", "Thread ${item.topicId} returned 0 posts")
+                                                            }
                                                         }.onFailure { err ->
+                                                            statusMessage = "Failed to load thread: ${err.message}"
                                                             logger.e("Net", "Failed to open topic for TTS", err)
                                                         }
                                                     }
@@ -1212,7 +1235,7 @@ private fun CobfAndroidApp(activity: MainActivity) {
                                             Icon(Icons.Default.VisibilityOff, contentDescription = "Ignore")
                                         }
                                     }
-                                    val ts = TimestampFormatter.formatCompact(item.timestampIso)
+                                    val ts = formatIsoLocal(item.timestampIso)
                                     Text(
                                         buildString {
                                             append(item.authorName)

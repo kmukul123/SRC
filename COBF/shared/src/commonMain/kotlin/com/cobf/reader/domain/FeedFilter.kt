@@ -17,6 +17,22 @@ object FeedFilter {
     }
 
     /**
+     * Deduplicates an activity stream to **one card per topic (`topicId`)**,
+     * keeping the newest activity item for each topic and marking it unread if
+     * any reply in that topic is unread.
+     */
+    fun groupByTopic(items: List<ActivityItem>): List<ActivityItem> =
+        items
+            .groupBy { it.topicId }
+            .values
+            .map { topicItems ->
+                val newest = topicItems.maxBy { it.timestampUnix }
+                val anyUnread = topicItems.any { it.isUnread }
+                if (anyUnread && !newest.isUnread) newest.copy(isUnread = true) else newest
+            }
+            .sortedByDescending { it.timestampUnix }
+
+    /**
      * Returns items eligible for notifications:
      * - Must NOT be an ignored thread.
      * - Must be unread (if [requireUnread] is true).

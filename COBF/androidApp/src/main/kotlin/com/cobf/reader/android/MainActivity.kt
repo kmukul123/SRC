@@ -759,7 +759,7 @@ private fun CobfAndroidApp(activity: MainActivity) {
 
             when (activeTab) {
                 MobileTab.FOLLOWING, MobileTab.ALL -> {
-                    val visible = FeedFilter.hideIgnored(streamItems, syncState)
+                    val visible = FeedFilter.groupByTopic(FeedFilter.hideIgnored(streamItems, syncState))
                     val listState = rememberLazyListState()
                     LaunchedEffect(listState, visible.size, isLoading) {
                         snapshotFlow {

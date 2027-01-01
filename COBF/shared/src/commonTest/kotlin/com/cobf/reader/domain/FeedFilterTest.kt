@@ -73,4 +73,16 @@ class FeedFilterTest {
         assertFalse(FeedFilter.isEffectivelyUnread(item("c1", "14738", "1", isUnread = true, timestampUnix = 5000L), state))
         assertTrue(FeedFilter.isEffectivelyUnread(item("c2", "14738", "1", isUnread = true, timestampUnix = 5001L), state))
     }
+
+    @Test
+    fun groupByTopicShowsOneNewestCardPerTopicAndPreservesUnread() {
+        val olderUnread = item("c1", topicId = "TSLA", authorId = "1", isUnread = true, timestampUnix = 1000L)
+        val newerRead = item("c2", topicId = "TSLA", authorId = "2", isUnread = false, timestampUnix = 2000L)
+        val other = item("c3", topicId = "BRK", authorId = "3", isUnread = false, timestampUnix = 1500L)
+
+        val grouped = FeedFilter.groupByTopic(listOf(olderUnread, newerRead, other))
+        assertEquals(listOf("TSLA", "BRK"), grouped.map { it.topicId })
+        assertEquals("c2", grouped[0].commentId)
+        assertTrue(grouped[0].isUnread)
+    }
 }

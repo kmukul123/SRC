@@ -635,7 +635,7 @@ internal fun CobfReaderApp(
 
             when (activeTab) {
                 AppTab.MEMBERS_STREAM, AppTab.ALL_ACTIVITY -> {
-                    val visible = FeedFilter.hideIgnored(streamItems, syncState)
+                    val visible = FeedFilter.groupByTopic(FeedFilter.hideIgnored(streamItems, syncState))
                     LazyColumn(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(8.dp),

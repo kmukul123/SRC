@@ -238,7 +238,10 @@ internal fun CobfReaderApp(
 
     var activeTab by remember { mutableStateOf(initialTab) }
     var streamItems by remember {
-        mutableStateOf(if (initialDemoMode) sampleItems() else emptyList())
+        mutableStateOf(
+            if (initialDemoMode) sampleItems()
+            else cache?.getActivityItems("followed_members", limit = 500L).orEmpty(),
+        )
     }
     var followedMembersOnServer by remember {
         mutableStateOf(if (initialDemoMode) sampleFollowedMembers() else emptyList())
